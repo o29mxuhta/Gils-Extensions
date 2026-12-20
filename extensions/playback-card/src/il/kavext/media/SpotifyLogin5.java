@@ -9,14 +9,13 @@ import javax.net.ssl.HttpsURLConnection;
 
 /**
  * Login5 and client-token sign-in (API.md section 2, password route).
- * Worker-thread only. Field numbers: login5.proto, client_info.proto,
- * credentials.proto, hashcash.proto, code.proto, clienttoken_http.proto,
- * connectivity.proto.
+ * Worker-thread only.
  */
 final class SpotifyLogin5 {
     static final String CLIENT_ID = "65b708073fc0480ea92a077233ca87bd";
     static final String CLIENT_VERSION = "1.2.95.453";
     static final String USER_AGENT = "Spotify/129500453 Linux/0";
+    static final String LOGIN5_USER_AGENT = "Spotify/129500453 Linux/0 (PC desktop)";
     private static final String CLIENT_TOKEN_URL = "https://clienttoken.spotify.com/v1/clienttoken";
     private static final String LOGIN_URL = "https://login5.spotify.com/v3/login";
     private static final int IO_MS = 10_000;
@@ -24,10 +23,14 @@ final class SpotifyLogin5 {
     private static final int MAX_TRIES = 3;
     private static final long RETRY_MS = 3_000;
 
-    static final class AuthError extends Exception { }
+    static final class AuthError extends Exception {
+        AuthError() { }
+        AuthError(String m) { super(m); }
+    }
     static final class ApiError extends Exception {
         final long retryAfterMs;
-        ApiError(long retryAfterMs) { this.retryAfterMs = retryAfterMs; }
+        ApiError(long retryAfterMs) { this(retryAfterMs, "api error"); }
+        ApiError(long retryAfterMs, String m) { super(m); this.retryAfterMs = retryAfterMs; }
     }
 
     static final class LoginResult {
@@ -72,15 +75,16 @@ final class SpotifyLogin5 {
         int tries = 0;
         while (true) {
             tries++;
-            if (tries > MAX_TRIES) throw new ApiError(0);
-            Response resp = post(CLIENT_TOKEN_URL, req.toByteArray(), null);
-            if (resp.status != 200) throw new ApiError(resp.retryAfterMs);
+            if (tries > MAX_TRIES) throw new ApiError(0, "client-token tries exhausted");
+            Response resp = post(CLIENT_TOKEN_URL, req.toByteArray(), null, USER_AGENT);
+            if (resp.status != 200) throw new ApiError(resp.retryAfterMs, "client-token HTTP " + resp.status);
             TokenResponse tr = parseTokenResponse(resp.body);
             if (tr.responseType == 1) return tr.token;
-            if (tr.responseType != 2 || tr.challengePrefix == null) throw new ApiError(0);
+            if (tr.responseType != 2 || tr.challengePrefix == null)
+                throw new ApiError(0, "client-token response " + tr.responseType);
             byte[] prefix = SpotifyHashcash.hexDecode(tr.challengePrefix);
             byte[] suffix = SpotifyHashcash.solve(new byte[0], prefix, tr.challengeLength);
-            if (suffix == null) throw new ApiError(0);
+            if (suffix == null) throw new ApiError(0, "client-token hashcash timeout");
             Proto.Writer hashCash = new Proto.Writer().string(1, SpotifyHashcash.hexUpper(suffix));
             Proto.Writer answer = new Proto.Writer().varint(1, 3).message(4, hashCash);
             Proto.Writer challengeAnswers = new Proto.Writer().string(1, tr.state).message(2, answer);
@@ -114,26 +118,28 @@ final class SpotifyLogin5 {
         int tries = 0;
         while (true) {
             tries++;
-            if (tries > MAX_TRIES) throw new ApiError(0);
-            Response resp = post(LOGIN_URL, builder.build(loginContext, challengeSolutions), clientToken);
-            if (resp.status == 400 || resp.status == 401) throw new AuthError();
-            if (resp.status != 200) throw new ApiError(resp.retryAfterMs);
+            if (tries > MAX_TRIES) throw new ApiError(0, "login5 tries exhausted");
+            Response resp = post(LOGIN_URL, builder.build(loginContext, challengeSolutions), clientToken, LOGIN5_USER_AGENT);
+            if (resp.status == 400 || resp.status == 401) throw new AuthError("login5 HTTP " + resp.status);
+            if (resp.status != 200) throw new ApiError(resp.retryAfterMs, "login5 HTTP " + resp.status);
             LoginResponse parsed = parseLoginResponse(resp.body);
             if (parsed.hasOk) return parsed;
-            if (parsed.error == 1 || parsed.error == 5) throw new AuthError();
+            if (parsed.error == 1) throw new AuthError("invalid credentials");
+            if (parsed.error == 5) throw new AuthError("unknown identifier");
             if (parsed.error == 4 || parsed.error == 6 || parsed.error == 8) {
                 sleep(RETRY_MS);
                 continue;
             }
-            if (parsed.error >= 0) throw new ApiError(0);
-            if (!parsed.hasChallenges || parsed.hasCodeChallenge || parsed.hashcashPrefix == null)
-                throw new ApiError(0);
+            if (parsed.error >= 0) throw new ApiError(0, "login5 error " + parsed.error);
+            if (!parsed.hasChallenges) throw new ApiError(0, "login5 no challenges");
+            if (parsed.hasCodeChallenge) throw new ApiError(0, "code challenge required (email code)");
+            if (parsed.hashcashPrefix == null) throw new ApiError(0, "hashcash missing prefix");
             long t0 = System.nanoTime();
             byte[] suffix = SpotifyHashcash.solve(
                 parsed.loginContext == null ? new byte[0] : parsed.loginContext,
                 parsed.hashcashPrefix, parsed.hashcashLength);
             long elapsed = System.nanoTime() - t0;
-            if (suffix == null) throw new ApiError(0);
+            if (suffix == null) throw new ApiError(0, "login5 hashcash timeout");
             Proto.Writer duration = new Proto.Writer()
                 .varint(1, elapsed / 1_000_000_000L)
                 .varint(2, (int) (elapsed % 1_000_000_000L));
@@ -178,7 +184,7 @@ final class SpotifyLogin5 {
         }
     }
 
-    private static Response post(String url, byte[] body, String clientToken) throws IOException {
+    private static Response post(String url, byte[] body, String clientToken, String userAgent) throws IOException {
         HttpsURLConnection c = (HttpsURLConnection) new URL(url).openConnection();
         try {
             c.setInstanceFollowRedirects(false);
@@ -189,7 +195,7 @@ final class SpotifyLogin5 {
             c.setDoOutput(true);
             c.setRequestProperty("Accept", "application/x-protobuf");
             c.setRequestProperty("Content-Type", "application/x-protobuf");
-            c.setRequestProperty("User-Agent", USER_AGENT);
+            c.setRequestProperty("User-Agent", userAgent);
             if (clientToken != null) c.setRequestProperty("client-token", clientToken);
             c.setFixedLengthStreamingMode(body.length);
             try (java.io.OutputStream out = c.getOutputStream()) { out.write(body); }
