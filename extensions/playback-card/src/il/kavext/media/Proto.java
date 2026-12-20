@@ -44,6 +44,7 @@ final class Proto {
         Reader(byte[] data) { this.data = data; }
 
         boolean more() { return pos < data.length; }
+        int position() { return pos; }
         int tag() { return (int) readVarint(); }
         static int field(int tag) { return tag >>> 3; }
         static int wire(int tag) { return tag & 7; }
@@ -52,12 +53,14 @@ final class Proto {
             long result = 0;
             int shift = 0;
             while (true) {
-                if (pos >= data.length) throw new IllegalArgumentException();
+                if (pos >= data.length)
+                    throw new IllegalArgumentException("varint past end at " + pos + "/" + data.length);
                 int b = data[pos++] & 0xFF;
                 result |= (long) (b & 0x7F) << shift;
                 if ((b & 0x80) == 0) return result;
                 shift += 7;
-                if (shift >= 64) throw new IllegalArgumentException();
+                if (shift >= 64)
+                    throw new IllegalArgumentException("varint too long at " + pos);
             }
         }
 
@@ -66,7 +69,8 @@ final class Proto {
 
         byte[] bytes() {
             int len = (int) readVarint();
-            if (len < 0 || pos + len > data.length) throw new IllegalArgumentException();
+            if (len < 0 || pos + len > data.length)
+                throw new IllegalArgumentException("length " + len + " past end at " + pos + "/" + data.length);
             byte[] out = Arrays.copyOfRange(data, pos, pos + len);
             pos += len;
             return out;
@@ -78,9 +82,10 @@ final class Proto {
                 case 1: pos += 8; break;
                 case 2: pos += (int) readVarint(); break;
                 case 5: pos += 4; break;
-                default: throw new IllegalArgumentException();
+                default: throw new IllegalArgumentException("wire type " + wireType + " at " + pos);
             }
-            if (pos > data.length) throw new IllegalArgumentException();
+            if (pos > data.length)
+                throw new IllegalArgumentException("skip past end at " + pos + "/" + data.length);
         }
     }
 }
