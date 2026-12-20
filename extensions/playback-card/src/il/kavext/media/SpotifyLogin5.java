@@ -7,12 +7,13 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 
-/** Login5 and client-token sign-in (API.md section 2, password route). Worker-thread only. */
+/** Login5 and client-token sign-in (API.md section 2, password route). Android identity. Worker-thread only. */
 final class SpotifyLogin5 {
-    static final String CLIENT_ID = "65b708073fc0480ea92a077233ca87bd";
+    // Android client identity: password login on login5 only works for Android/iOS clients.
+    static final String ANDROID_CLIENT_ID = "9a8d2f0ce77a4e248bb71f8d0b001774";
+    static final String ANDROID_VERSION = "13";
+    static final String ANDROID_UA = "Spotify/129500453 Android/13";
     static final String CLIENT_VERSION = "1.2.95.453";
-    static final String USER_AGENT = "Spotify/129500453 Linux/0";
-    static final String LOGIN5_USER_AGENT = "Spotify/129500453 Linux/0 (PC desktop)";
     private static final String CLIENT_TOKEN_URL = "https://clienttoken.spotify.com/v1/clienttoken";
     private static final String LOGIN_URL = "https://login5.spotify.com/v3/login";
     private static final int IO_MS = 10_000;
@@ -54,16 +55,20 @@ final class SpotifyLogin5 {
     // ---- client token ----
 
     static String fetchClientToken(String deviceId) throws IOException, ApiError {
-        Proto.Writer linux = new Proto.Writer()
-            .string(1, "Linux")
-            .string(2, System.getProperty("os.version", ""))
-            .string(3, android.os.Build.VERSION.RELEASE)
-            .string(4, System.getProperty("os.arch", ""));
-        Proto.Writer platform = new Proto.Writer().message(5, linux);
+        // NativeAndroidData: android_version=2, api_version=3, device_name=4, model_str=5, vendor=6
+        Proto.Writer android = new Proto.Writer()
+            .string(2, ANDROID_VERSION)
+            .varint(3, 33)
+            .string(4, "Pixel")
+            .string(5, "GF5KQ")
+            .string(6, "Google");
+        // PlatformSpecificData: android = 1
+        Proto.Writer platform = new Proto.Writer().message(1, android);
+        // ConnectivitySdkData: platform_specific_data=1, device_id=2
         Proto.Writer connectivity = new Proto.Writer().message(1, platform).string(2, deviceId);
         Proto.Writer clientData = new Proto.Writer()
             .string(1, CLIENT_VERSION)
-            .string(2, CLIENT_ID)
+            .string(2, ANDROID_CLIENT_ID)
             .message(3, connectivity);
         Proto.Writer req = new Proto.Writer()
             .varint(1, 1)
@@ -73,7 +78,7 @@ final class SpotifyLogin5 {
         while (true) {
             tries++;
             if (tries > MAX_TRIES) throw new ApiError(0, "client-token tries exhausted");
-            Response resp = post(CLIENT_TOKEN_URL, req.toByteArray(), null, USER_AGENT, null);
+            Response resp = post(CLIENT_TOKEN_URL, req.toByteArray(), null, ANDROID_UA, null);
             if (resp.status != 200)
                 throw new ApiError(resp.retryAfterMs, "client-token HTTP " + resp.status + " " + preview(resp.body));
             TokenResponse tr;
@@ -135,7 +140,7 @@ final class SpotifyLogin5 {
             tries++;
             if (tries > MAX_TRIES) throw new ApiError(0, "login5 tries exhausted");
             Response resp = post(LOGIN_URL, builder.build(loginContext, challengeSolutions), clientToken,
-                LOGIN5_USER_AGENT, "application/x-protobuf");
+                ANDROID_UA, "application/x-protobuf");
             if (resp.status == 400 || resp.status == 401)
                 throw new AuthError("login5 HTTP " + resp.status + " " + preview(resp.body));
             if (resp.status != 200)
@@ -171,7 +176,7 @@ final class SpotifyLogin5 {
 
     private static byte[] buildPasswordRequest(String deviceId, String email, String password,
             byte[] loginContext, byte[] challengeSolutions) {
-        Proto.Writer clientInfo = new Proto.Writer().string(1, CLIENT_ID).string(2, deviceId);
+        Proto.Writer clientInfo = new Proto.Writer().string(1, ANDROID_CLIENT_ID).string(2, deviceId);
         Proto.Writer passwordMsg = new Proto.Writer().string(1, email).string(2, password);
         Proto.Writer req = new Proto.Writer().message(1, clientInfo);
         if (loginContext != null) req.bytes(2, loginContext);
@@ -182,7 +187,7 @@ final class SpotifyLogin5 {
 
     private static byte[] buildStoredCredentialRequest(String deviceId, String username, byte[] stored,
             byte[] loginContext, byte[] challengeSolutions) {
-        Proto.Writer clientInfo = new Proto.Writer().string(1, CLIENT_ID).string(2, deviceId);
+        Proto.Writer clientInfo = new Proto.Writer().string(1, ANDROID_CLIENT_ID).string(2, deviceId);
         Proto.Writer storedMsg = new Proto.Writer().string(1, username).bytes(2, stored);
         Proto.Writer req = new Proto.Writer().message(1, clientInfo);
         if (loginContext != null) req.bytes(2, loginContext);
@@ -293,11 +298,7 @@ final class SpotifyLogin5 {
         return out;
     }
 
-    /**
-     * GrantedTokenResponse { string token = 1; int32 expires_after_seconds = 2;
-     * int32 refresh_after_seconds = 3; repeated TokenDomain domains = 4; }
-     * Only the token is needed; stop as soon as it is read.
-     */
+    /** GrantedTokenResponse { token=1; expires=2; refresh=3; domains=4 }. Stop at the token. */
     private static String tokenFromGranted(byte[] body) {
         Proto.Reader r = new Proto.Reader(body);
         while (r.more()) {
@@ -354,7 +355,6 @@ final class SpotifyLogin5 {
         int expiresIn = 3600, error = -1, hashcashLength;
     }
 
-    /** Lenient: keep whatever could be read; an unexpected trailing field must not lose a valid answer. */
     private static LoginResponse parseLoginResponse(byte[] body) {
         LoginResponse out = new LoginResponse();
         Proto.Reader r = new Proto.Reader(body);
@@ -370,9 +370,7 @@ final class SpotifyLogin5 {
                     default: r.skip(wire);
                 }
             }
-        } catch (RuntimeException ignored) {
-            // Keep what was parsed; the caller decides from the fields it did get.
-        }
+        } catch (RuntimeException ignored) { }
         return out;
     }
 
