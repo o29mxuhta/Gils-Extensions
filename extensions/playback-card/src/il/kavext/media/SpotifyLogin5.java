@@ -7,10 +7,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 
-/**
- * Login5 and client-token sign-in (API.md section 2, password route).
- * Worker-thread only.
- */
+/** Login5 and client-token sign-in (API.md section 2, password route). Worker-thread only. */
 final class SpotifyLogin5 {
     static final String CLIENT_ID = "65b708073fc0480ea92a077233ca87bd";
     static final String CLIENT_VERSION = "1.2.95.453";
@@ -76,15 +73,30 @@ final class SpotifyLogin5 {
         while (true) {
             tries++;
             if (tries > MAX_TRIES) throw new ApiError(0, "client-token tries exhausted");
-            Response resp = post(CLIENT_TOKEN_URL, req.toByteArray(), null, USER_AGENT);
-            if (resp.status != 200) throw new ApiError(resp.retryAfterMs, "client-token HTTP " + resp.status);
-            TokenResponse tr = parseTokenResponse(resp.body);
+            // librespot sends only Accept (no Content-Type) on this endpoint.
+            Response resp = post(CLIENT_TOKEN_URL, req.toByteArray(), null, USER_AGENT, null);
+            if (resp.status != 200)
+                throw new ApiError(resp.retryAfterMs, "client-token HTTP " + resp.status + " " + preview(resp.body));
+            TokenResponse tr;
+            try {
+                tr = parseTokenResponse(resp.body);
+            } catch (RuntimeException e) {
+                throw new ApiError(0, "client-token parse " + e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")")
+                    + " body=" + preview(resp.body));
+            }
             if (tr.responseType == 1) return tr.token;
             if (tr.responseType != 2 || tr.challengePrefix == null)
-                throw new ApiError(0, "client-token response " + tr.responseType);
-            byte[] prefix = SpotifyHashcash.hexDecode(tr.challengePrefix);
+                throw new ApiError(0, "client-token response " + tr.responseType + " body=" + preview(resp.body));
+            byte[] prefix;
+            try {
+                prefix = SpotifyHashcash.hexDecode(tr.challengePrefix);
+            } catch (IllegalArgumentException e) {
+                throw new ApiError(0, "client-token prefix not hex, len=" + tr.challengePrefix.length()
+                    + " [" + truncate(tr.challengePrefix, 48) + "]");
+            }
             byte[] suffix = SpotifyHashcash.solve(new byte[0], prefix, tr.challengeLength);
-            if (suffix == null) throw new ApiError(0, "client-token hashcash timeout");
+            if (suffix == null) throw new ApiError(0, "client-token hashcash timeout len=" + tr.challengeLength);
             Proto.Writer hashCash = new Proto.Writer().string(1, SpotifyHashcash.hexUpper(suffix));
             Proto.Writer answer = new Proto.Writer().varint(1, 3).message(4, hashCash);
             Proto.Writer challengeAnswers = new Proto.Writer().string(1, tr.state).message(2, answer);
@@ -119,10 +131,20 @@ final class SpotifyLogin5 {
         while (true) {
             tries++;
             if (tries > MAX_TRIES) throw new ApiError(0, "login5 tries exhausted");
-            Response resp = post(LOGIN_URL, builder.build(loginContext, challengeSolutions), clientToken, LOGIN5_USER_AGENT);
-            if (resp.status == 400 || resp.status == 401) throw new AuthError("login5 HTTP " + resp.status);
-            if (resp.status != 200) throw new ApiError(resp.retryAfterMs, "login5 HTTP " + resp.status);
-            LoginResponse parsed = parseLoginResponse(resp.body);
+            Response resp = post(LOGIN_URL, builder.build(loginContext, challengeSolutions), clientToken,
+                LOGIN5_USER_AGENT, "application/x-protobuf");
+            if (resp.status == 400 || resp.status == 401)
+                throw new AuthError("login5 HTTP " + resp.status + " " + preview(resp.body));
+            if (resp.status != 200)
+                throw new ApiError(resp.retryAfterMs, "login5 HTTP " + resp.status + " " + preview(resp.body));
+            LoginResponse parsed;
+            try {
+                parsed = parseLoginResponse(resp.body);
+            } catch (RuntimeException e) {
+                throw new ApiError(0, "login5 parse " + e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")")
+                    + " body=" + preview(resp.body));
+            }
             if (parsed.hasOk) return parsed;
             if (parsed.error == 1) throw new AuthError("invalid credentials");
             if (parsed.error == 5) throw new AuthError("unknown identifier");
@@ -131,7 +153,7 @@ final class SpotifyLogin5 {
                 continue;
             }
             if (parsed.error >= 0) throw new ApiError(0, "login5 error " + parsed.error);
-            if (!parsed.hasChallenges) throw new ApiError(0, "login5 no challenges");
+            if (!parsed.hasChallenges) throw new ApiError(0, "login5 no challenges body=" + preview(resp.body));
             if (parsed.hasCodeChallenge) throw new ApiError(0, "code challenge required (email code)");
             if (parsed.hashcashPrefix == null) throw new ApiError(0, "hashcash missing prefix");
             long t0 = System.nanoTime();
@@ -139,7 +161,7 @@ final class SpotifyLogin5 {
                 parsed.loginContext == null ? new byte[0] : parsed.loginContext,
                 parsed.hashcashPrefix, parsed.hashcashLength);
             long elapsed = System.nanoTime() - t0;
-            if (suffix == null) throw new ApiError(0, "login5 hashcash timeout");
+            if (suffix == null) throw new ApiError(0, "login5 hashcash timeout len=" + parsed.hashcashLength);
             Proto.Writer duration = new Proto.Writer()
                 .varint(1, elapsed / 1_000_000_000L)
                 .varint(2, (int) (elapsed % 1_000_000_000L));
@@ -184,7 +206,8 @@ final class SpotifyLogin5 {
         }
     }
 
-    private static Response post(String url, byte[] body, String clientToken, String userAgent) throws IOException {
+    private static Response post(String url, byte[] body, String clientToken,
+            String userAgent, String contentType) throws IOException {
         HttpsURLConnection c = (HttpsURLConnection) new URL(url).openConnection();
         try {
             c.setInstanceFollowRedirects(false);
@@ -194,7 +217,7 @@ final class SpotifyLogin5 {
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setRequestProperty("Accept", "application/x-protobuf");
-            c.setRequestProperty("Content-Type", "application/x-protobuf");
+            if (contentType != null) c.setRequestProperty("Content-Type", contentType);
             c.setRequestProperty("User-Agent", userAgent);
             if (clientToken != null) c.setRequestProperty("client-token", clientToken);
             c.setFixedLengthStreamingMode(body.length);
@@ -228,6 +251,26 @@ final class SpotifyLogin5 {
 
     private static void sleep(long ms) {
         try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    // ---- diagnostics ----
+
+    private static String preview(byte[] body) {
+        if (body == null || body.length == 0) return "(empty)";
+        int n = Math.min(body.length, 48);
+        StringBuilder hex = new StringBuilder();
+        StringBuilder ascii = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            int b = body[i] & 0xFF;
+            hex.append(String.format(java.util.Locale.US, "%02x", b));
+            ascii.append(b >= 0x20 && b <= 0x7E ? (char) b : '.');
+        }
+        return body.length + "B " + hex + " \"" + ascii + "\"";
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null) return "null";
+        return s.length() <= max ? s : s.substring(0, max) + "…";
     }
 
     // ---- parsing ----
