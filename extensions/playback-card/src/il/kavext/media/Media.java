@@ -765,16 +765,22 @@ public class Media implements KavExtension {
                     status.setText(he ? "מתחבר ל־Spotify…" : "Signing in to Spotify…"); break;
                 case CHECKING:
                     status.setText(he ? "בודק חיבור…" : "Checking connection…"); break;
-                case FAILED:
-                    status.setText(he ? "החיבור לא הושלם. אפשר לנסות שוב."
-                        : "Could not finish. You can try again."); break;
+                case FAILED: {
+                    String err = connection.lastError();
+                    status.setText((he ? "החיבור לא הושלם. אפשר לנסות שוב." : "Could not finish. You can try again.")
+                        + (err.isEmpty() ? "" : "\n" + err));
+                    break;
+                }
                 default:
                     status.setText(he ? "לא מחובר." : "Not connected.");
             }
         };
         render.changed(connection.status());
         status.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View view) { connection.observe(render); }
+            @Override public void onViewAttachedToWindow(View view) {
+                connection.observe(render);
+                render.changed(connection.status());
+            }
             @Override public void onViewDetachedFromWindow(View view) { connection.unobserve(render); }
         });
         connect.setOnClickListener(v -> {
