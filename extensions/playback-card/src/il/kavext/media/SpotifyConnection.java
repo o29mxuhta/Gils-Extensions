@@ -33,6 +33,7 @@ final class SpotifyConnection {
     private final SpotifyCredentialStore store;
     private final String deviceId;
     private volatile Status status = Status.CHECKING;
+    private volatile String lastError = "";
     private int revision;
     private final java.util.Set<Listener> observers = new java.util.HashSet<>();
     private final Object tokenLock = new Object();
@@ -55,6 +56,7 @@ final class SpotifyConnection {
     }
 
     Status status() { return status; }
+    String lastError() { return lastError; }
     boolean isConnected() { return status == Status.CONNECTED; }
     void setCountry(String country) { this.country = country == null ? "" : country; }
 
@@ -65,6 +67,7 @@ final class SpotifyConnection {
         if (status == Status.CONNECTING || status == Status.CONNECTED || status == Status.CHECKING) return;
         int attempt = ++revision;
         status = Status.CONNECTING;
+        lastError = "";
         notifyObserver();
         worker.execute(() -> signIn(email, password, attempt));
     }
@@ -72,6 +75,7 @@ final class SpotifyConnection {
     synchronized void disconnect() {
         int attempt = ++revision;
         status = Status.CHECKING;
+        lastError = "";
         notifyObserver();
         worker.execute(() -> {
             synchronized (this) {
@@ -87,10 +91,14 @@ final class SpotifyConnection {
     }
 
     private void signIn(String email, String password, int attempt) {
+        lastError = "";
+        String stage = "client token";
         try {
             String clientToken = clientToken();
+            stage = "password login";
             SpotifyLogin5.LoginResult result = SpotifyLogin5.login(email, password, deviceId, clientToken);
             synchronized (this) { if (attempt != revision) return; }
+            stage = "store";
             store.write(result.username, result.storedCredential);
             synchronized (tokenLock) {
                 bearerToken = result.accessToken;
@@ -98,6 +106,10 @@ final class SpotifyConnection {
             }
             finish(attempt, Status.CONNECTED);
         } catch (Exception e) {
+            String msg = stage + ": " + e.getClass().getSimpleName();
+            if (e.getMessage() != null && !e.getMessage().isEmpty()) msg += " — " + e.getMessage();
+            lastError = msg;
+            android.util.Log.w("KavSpotify", "sign-in failed: " + msg, e);
             finish(attempt, Status.FAILED);
         }
     }
@@ -139,7 +151,7 @@ final class SpotifyConnection {
             long now = SystemClock.elapsedRealtime();
             if (bearerToken != null && now < bearerExpiresAt) return bearerToken;
             SpotifyCredentialStore.Credential c = store.read();
-            if (c == null) throw new SpotifyLogin5.AuthError();
+            if (c == null) throw new SpotifyLogin5.AuthError("no stored credential");
             SpotifyLogin5.Bearer token = SpotifyLogin5.tokenFor(c.username, c.stored, deviceId, clientToken());
             bearerToken = token.accessToken;
             bearerExpiresAt = expiry(token.expiresInSec);
