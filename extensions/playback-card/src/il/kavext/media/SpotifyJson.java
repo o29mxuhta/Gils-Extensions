@@ -10,8 +10,10 @@ final class SpotifyJson {
     private static final int MAX_LENGTH = 128 * 1024;
     private static final int MAX_DEPTH = 32;
 
-    static Object parse(String text) {
-        if (text == null || text.length() > MAX_LENGTH) throw new IllegalArgumentException();
+    static Object parse(String text) { return parse(text, MAX_LENGTH); }
+
+    static Object parse(String text, int maxLength) {
+        if (text == null || text.length() > maxLength) throw new IllegalArgumentException();
         Parser p = new Parser(text);
         Object value = p.value(0);
         p.ws();
@@ -41,7 +43,6 @@ final class SpotifyJson {
         private int i;
 
         Parser(String s) { this.s = s; }
-
         boolean end() { return i == s.length(); }
 
         void ws() {
@@ -75,7 +76,7 @@ final class SpotifyJson {
 
         private Map<String, Object> objectValue(int depth) {
             Map<String, Object> out = new LinkedHashMap<>();
-            i++; // {
+            i++;
             ws();
             if (!end() && s.charAt(i) == '}') { i++; return out; }
             while (true) {
@@ -96,7 +97,7 @@ final class SpotifyJson {
 
         private List<Object> listValue(int depth) {
             List<Object> out = new ArrayList<>();
-            i++; // [
+            i++;
             ws();
             if (!end() && s.charAt(i) == ']') { i++; return out; }
             while (true) {
@@ -111,7 +112,7 @@ final class SpotifyJson {
 
         private String stringValue() {
             StringBuilder out = new StringBuilder();
-            i++; // "
+            i++;
             while (true) {
                 if (end()) throw new IllegalArgumentException();
                 char c = s.charAt(i++);
