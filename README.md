@@ -11,7 +11,6 @@ The extension comes in off: switch it on. Needs Kav 5.2 or newer (API 5).
 
 | Extension | What it does |
 |---|---|
-| Open Sans | A theme: all of Kav's text in Open Sans Regular, with the family's own Hebrew letters for Hebrew and its Latin for English. |
 | On my way (אני בדרך) | A button on the trip page that opens WhatsApp with a ready "on my way" message: the line you're on and how many stops are left, from the trip you're following. WhatsApp opens with the text ready; you pick who gets it and send it there. A fixed WhatsApp number and the message text can be set. Uses the phone's location to count the stops; no internet use. Not yet tested on a device. |
 | Transitous planner | Plans trips with [Transitous](https://transitous.org) (MOTIS 2) in a results tab of its own beside Kav's, using Israel's ministry timetable. Scheduled times only: no live times, fares or alerts. |
 | Scooter button (כפתור קורקינט) | A small floating scooter button over the navigation map while you follow a trip. One tap asks which app to open, Dott or Lime: it starts the app by its package name, which works even though Android hides other apps from Kav, then falls back to the app's Play Store page. Shows only while you follow a trip (a setting turns that off). No internet use; nothing is collected or sent. |
