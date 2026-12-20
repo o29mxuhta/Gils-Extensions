@@ -73,7 +73,6 @@ final class SpotifyLogin5 {
         while (true) {
             tries++;
             if (tries > MAX_TRIES) throw new ApiError(0, "client-token tries exhausted");
-            // librespot sends only Accept (no Content-Type) on this endpoint.
             Response resp = post(CLIENT_TOKEN_URL, req.toByteArray(), null, USER_AGENT, null);
             if (resp.status != 200)
                 throw new ApiError(resp.retryAfterMs, "client-token HTTP " + resp.status + " " + preview(resp.body));
@@ -85,7 +84,11 @@ final class SpotifyLogin5 {
                     + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")")
                     + " body=" + preview(resp.body));
             }
-            if (tr.responseType == 1) return tr.token;
+            if (tr.responseType == 1) {
+                if (tr.token == null || tr.token.isEmpty())
+                    throw new ApiError(0, "client-token granted without token body=" + preview(resp.body));
+                return tr.token;
+            }
             if (tr.responseType != 2 || tr.challengePrefix == null)
                 throw new ApiError(0, "client-token response " + tr.responseType + " body=" + preview(resp.body));
             byte[] prefix;
@@ -137,14 +140,7 @@ final class SpotifyLogin5 {
                 throw new AuthError("login5 HTTP " + resp.status + " " + preview(resp.body));
             if (resp.status != 200)
                 throw new ApiError(resp.retryAfterMs, "login5 HTTP " + resp.status + " " + preview(resp.body));
-            LoginResponse parsed;
-            try {
-                parsed = parseLoginResponse(resp.body);
-            } catch (RuntimeException e) {
-                throw new ApiError(0, "login5 parse " + e.getClass().getSimpleName()
-                    + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")")
-                    + " body=" + preview(resp.body));
-            }
+            LoginResponse parsed = parseLoginResponse(resp.body);
             if (parsed.hasOk) return parsed;
             if (parsed.error == 1) throw new AuthError("invalid credentials");
             if (parsed.error == 5) throw new AuthError("unknown identifier");
@@ -257,7 +253,7 @@ final class SpotifyLogin5 {
 
     private static String preview(byte[] body) {
         if (body == null || body.length == 0) return "(empty)";
-        int n = Math.min(body.length, 48);
+        int n = Math.min(body.length, 64);
         StringBuilder hex = new StringBuilder();
         StringBuilder ascii = new StringBuilder();
         for (int i = 0; i < n; i++) {
@@ -289,7 +285,7 @@ final class SpotifyLogin5 {
             int field = Proto.Reader.field(tag), wire = Proto.Reader.wire(tag);
             switch (field) {
                 case 1: out.responseType = (int) r.readVarint(); break;
-                case 2: parseGranted(r.bytes(), out); break;
+                case 2: out.token = tokenFromGranted(r.bytes()); break;
                 case 3: parseChallenges(r.bytes(), out); break;
                 default: r.skip(wire);
             }
@@ -297,16 +293,20 @@ final class SpotifyLogin5 {
         return out;
     }
 
-    private static void parseGranted(byte[] body, TokenResponse out) {
+    /**
+     * GrantedTokenResponse { string token = 1; int32 expires_after_seconds = 2;
+     * int32 refresh_after_seconds = 3; repeated TokenDomain domains = 4; }
+     * Only the token is needed; stop as soon as it is read.
+     */
+    private static String tokenFromGranted(byte[] body) {
         Proto.Reader r = new Proto.Reader(body);
         while (r.more()) {
             int tag = r.tag();
             int field = Proto.Reader.field(tag), wire = Proto.Reader.wire(tag);
-            switch (field) {
-                case 1: out.token = new String(r.bytes(), StandardCharsets.UTF_8); break;
-                default: r.skip(wire);
-            }
+            if (field == 1 && wire == 2) return new String(r.bytes(), StandardCharsets.UTF_8);
+            r.skip(wire);
         }
+        return null;
     }
 
     private static void parseChallenges(byte[] body, TokenResponse out) {
@@ -354,19 +354,24 @@ final class SpotifyLogin5 {
         int expiresIn = 3600, error = -1, hashcashLength;
     }
 
+    /** Lenient: keep whatever could be read; an unexpected trailing field must not lose a valid answer. */
     private static LoginResponse parseLoginResponse(byte[] body) {
         LoginResponse out = new LoginResponse();
         Proto.Reader r = new Proto.Reader(body);
-        while (r.more()) {
-            int tag = r.tag();
-            int field = Proto.Reader.field(tag), wire = Proto.Reader.wire(tag);
-            switch (field) {
-                case 1: parseOk(r.bytes(), out); out.hasOk = true; break;
-                case 2: out.error = r.int32(); break;
-                case 3: parseLoginChallenges(r.bytes(), out); out.hasChallenges = true; break;
-                case 5: out.loginContext = r.bytes(); break;
-                default: r.skip(wire);
+        try {
+            while (r.more()) {
+                int tag = r.tag();
+                int field = Proto.Reader.field(tag), wire = Proto.Reader.wire(tag);
+                switch (field) {
+                    case 1: parseOk(r.bytes(), out); out.hasOk = true; break;
+                    case 2: out.error = r.int32(); break;
+                    case 3: parseLoginChallenges(r.bytes(), out); out.hasChallenges = true; break;
+                    case 5: out.loginContext = r.bytes(); break;
+                    default: r.skip(wire);
+                }
             }
+        } catch (RuntimeException ignored) {
+            // Keep what was parsed; the caller decides from the fields it did get.
         }
         return out;
     }
