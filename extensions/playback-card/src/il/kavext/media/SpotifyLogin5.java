@@ -7,13 +7,19 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 
-/** Login5 and client-token sign-in (API.md section 2, password route). Android identity. Worker-thread only. */
+/** Login5 and client-token sign-in (API.md section 2, password route). Android identity. */
 final class SpotifyLogin5 {
-    // Android client identity: password login on login5 only works for Android/iOS clients.
-    static final String ANDROID_CLIENT_ID = "9a8d2f0ce77a4e248bb71f8d0b001774";
-    static final String ANDROID_VERSION = "13";
-    static final String ANDROID_UA = "Spotify/129500453 Android/13";
-    static final String CLIENT_VERSION = "1.2.95.453";
+    // librespot core/src/config.rs: ANDROID_CLIENT_ID
+    static final String ANDROID_CLIENT_ID = "9a8d2f0ce77a4e248bb71fefcb557637";
+    // librespot core/src/version.rs: SPOTIFY_MOBILE_VERSION
+    static final String MOBILE_VERSION = "8.9.82.620";
+    // librespot core/src/config.rs: valid os_version for android = 30
+    static final String ANDROID_OS_VERSION = "30";
+    // librespot core/src/http_client.rs:
+    // "Spotify/{spotify_version} {platform}/{os_version} ({VERSION_STRING})"
+    static final String ANDROID_UA =
+        "Spotify/" + MOBILE_VERSION + " Android/" + ANDROID_OS_VERSION + " (librespot-0.6.0)";
+
     private static final String CLIENT_TOKEN_URL = "https://clienttoken.spotify.com/v1/clienttoken";
     private static final String LOGIN_URL = "https://login5.spotify.com/v3/login";
     private static final int IO_MS = 10_000;
@@ -55,19 +61,20 @@ final class SpotifyLogin5 {
     // ---- client token ----
 
     static String fetchClientToken(String deviceId) throws IOException, ApiError {
-        // NativeAndroidData: android_version=2, api_version=3, device_name=4, model_str=5, vendor=6
+        // NativeAndroidData: screen_dimensions=1, android_version=2, api_version=3,
+        // device_name=4, model_str=5, vendor=6, vendor_2=7, unknown_value_8=8
         Proto.Writer android = new Proto.Writer()
-            .string(2, ANDROID_VERSION)
-            .varint(3, 33)
+            .string(2, ANDROID_OS_VERSION)
+            .varint(3, 31)
             .string(4, "Pixel")
             .string(5, "GF5KQ")
             .string(6, "Google");
-        // PlatformSpecificData: android = 1
+        // PlatformSpecificData: android=1
         Proto.Writer platform = new Proto.Writer().message(1, android);
         // ConnectivitySdkData: platform_specific_data=1, device_id=2
         Proto.Writer connectivity = new Proto.Writer().message(1, platform).string(2, deviceId);
         Proto.Writer clientData = new Proto.Writer()
-            .string(1, CLIENT_VERSION)
+            .string(1, MOBILE_VERSION)
             .string(2, ANDROID_CLIENT_ID)
             .message(3, connectivity);
         Proto.Writer req = new Proto.Writer()
