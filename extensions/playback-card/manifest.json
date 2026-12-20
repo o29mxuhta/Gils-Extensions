@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "name": "playback-card",
+  "displayName": "Playback Card for Spotify",
+  "displayNameHe": "כרטיס ניגון ל־Spotify",
+  "version": "0.10.0",
+  "release": 3,
+  "minKav": 48,
+  "api": 5,
+  "icon": "icon.png",
+  "description": "Shows the song and artist under the navigation steps through Device Broadcast Status where available. No Spotify account connection is configured.",
+  "descriptionHe": "מציג שיר ואמן מתחת לשלבי הניווט דרך שידור מהמכשיר כשזמין. חיבור לחשבון Spotify אינו מוגדר.",
+  "native": {
+    "dex": "classes.dex",
+    "entry": "il.kavext.media.Media"
+  },
+  "contributions": [
+    {
+      "id": "banner",
+      "capability": "part.nav.banner"
+    }
+  ],
+  "reasons": {
+    "parts": {
+      "en": "Shows Spotify playback beneath the trip step dots. Other players are read only if Android notification access is already on.",
+      "he": "מציג את ניגון Spotify מתחת לנקודות השלבים. ניגון מאפליקציות אחרות נקרא רק אם כבר ניתנה גישה להתראות."
+    }
+  },
+  "adds": [
+    "settings"
+  ]
+}
