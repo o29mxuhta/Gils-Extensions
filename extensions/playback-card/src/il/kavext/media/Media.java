@@ -17,9 +17,6 @@ import android.os.SystemClock;
 import android.graphics.Bitmap;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.graphics.Outline;
-import android.view.ViewOutlineProvider;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -36,14 +33,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import kav.kavapp.api.Kav;
 import kav.kavapp.api.KavExtension;
 
-// Shows what is playing in navigation, under the row of step dots, over the map. Any app with a media session is
-// picked up, not a fixed list: the name shown is the app's own name, or a readable form of its package when Android
-// hides the app from Kav. When several sessions exist, a playing one wins over a paused one.
-// Reads the phone's media sessions through Kav dev's notification-listener service (MediaListener, in the fork):
-// Android only lets an app with notification access list other apps' sessions. Without that access, Spotify
-// can opt in to sending local display-only events. Otherwise there is no banner.
-// Only the already-granted media-session mode scans. Spotify-only mode processes bounded display events;
-// frequent events cannot trigger session scans. Publish only visible changes to the map UI thread.
 public class Media implements KavExtension {
     private static final String LISTENER = "uk.noammm.kav.MediaListener";
     private static final String SPOTIFY_METADATA = "com.spotify.music.metadatachanged";
@@ -51,10 +40,7 @@ public class Media implements KavExtension {
     private static final String LISTENER_SETTING = "enabled_notification_listeners";
     private static final int POLL_SECONDS = 2;
     private static final int SPOTIFY_COALESCE_MS = 500;
-    private static final int MAX_ART_LOOKUPS = 6; // Initial lookup plus up to five retries per track.
 
-    // Display names for common players, so they read the same as before. This is not a filter: any app with a media
-    // session shows; these only keep the familiar names where the app's own name is hidden from Kav or reads oddly.
     private static final String[][] NAMES = {
         {"com.spotify.music", "Spotify"},
         {"com.google.android.youtube", "YouTube"},
@@ -73,24 +59,22 @@ public class Media implements KavExtension {
         final boolean playing;
         final Bitmap art;
         final MediaController controller;
-        final String link; // Spotify Web API path only: the track's own page, opened on tap.
+        final String link;
+        final long posMs, durMs, atMs;
 
         NowPlaying(String title, String sub, String track, boolean playing, Bitmap art,
-                MediaController controller, String link) {
-            this.title = title;
-            this.sub = sub;
-            this.track = track;
-            this.playing = playing;
-            this.art = art;
-            this.controller = controller;
-            this.link = link;
+                MediaController controller, String link, long posMs, long durMs, long atMs) {
+            this.title = title; this.sub = sub; this.track = track;
+            this.playing = playing; this.art = art; this.controller = controller;
+            this.link = link; this.posMs = posMs; this.durMs = durMs; this.atMs = atMs;
         }
 
         boolean sameBanner(NowPlaying other) {
             return other != null && title.equals(other.title) && sub.equals(other.sub)
                 && playing == other.playing && art == other.art
                 && (controller == null) == (other.controller == null)
-                && Objects.equals(link, other.link);
+                && Objects.equals(link, other.link)
+                && durMs == other.durMs && Math.abs(posMs - other.posMs) < 2500;
         }
     }
 
@@ -106,11 +90,8 @@ public class Media implements KavExtension {
     private volatile NowPlaying latest;
     private volatile boolean accessGranted;
     private ScheduledFuture<?> sessionScan, spotifyExpiry, apiPoll;
-    // The connected-account path, worker thread only.
-    private SpotifyNowPlaying.Snapshot apiNow;
+    private SpotifyCluster.Snapshot apiNow;
     private long apiAt = Long.MIN_VALUE;
-    private String apiArtUrl;
-    private Bitmap apiArt;
     private long apiBackoffMs;
     private long apiNextAt;
     private final java.util.Set<View> visibleBanners = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
@@ -129,7 +110,7 @@ public class Media implements KavExtension {
     };
     private NowPlaying sessionNow;
     private static final long API_TRACK_EXTRA_MS = 2_000;
-    private static final long API_PLAYING_MAX_MS = 15_000;
+    private static final long API_PLAYING_MAX_MS = 5_000;
     private static final long API_IDLE_MS = 45_000;
     private static final long API_BACKOFF_MAX_MS = 120_000;
     private final AtomicBoolean accessCheckPending = new AtomicBoolean();
@@ -143,7 +124,6 @@ public class Media implements KavExtension {
         }
     };
     private final AtomicBoolean redrawPending = new AtomicBoolean();
-    // Only accessed on the UI thread. Tracks the snapshot for which a redraw was actually requested.
     private NowPlaying shown;
 
     private Kav kav;
@@ -151,11 +131,9 @@ public class Media implements KavExtension {
     private SpotifyConnection connection;
     private Handler ui;
     private Kav.Card banner;
-    private int artPx;
     private MediaSessionManager manager;
     private ComponentName listenerComponent;
     private final Map<String, String> labels = new HashMap<>();
-    private int artLookups;
     private boolean localeHe;
     private final SpotifyBroadcastState spotify = new SpotifyBroadcastState();
     private static final class Signal implements SpotifyMailbox.Timed {
@@ -164,12 +142,8 @@ public class Media implements KavExtension {
         final boolean playing;
 
         Signal(String title, String artist, boolean playing, long wall, long elapsed, long sent) {
-            this.title = title;
-            this.artist = artist;
-            this.playing = playing;
-            this.wall = wall;
-            this.elapsed = elapsed;
-            this.sent = sent;
+            this.title = title; this.artist = artist; this.playing = playing;
+            this.wall = wall; this.elapsed = elapsed; this.sent = sent;
         }
         @Override public long sent() { return sent; }
     }
@@ -204,7 +178,6 @@ public class Media implements KavExtension {
                     spotifyMailbox.offer(false, new Signal(null, null, (Boolean) value, wall, elapsed, sent));
                 }
             } catch (RuntimeException ignored) {
-                // Exported broadcast data is untrusted. Never use it for actions, controls, storage or network.
             }
         }
     };
@@ -219,21 +192,17 @@ public class Media implements KavExtension {
         IntentFilter filter = new IntentFilter(SPOTIFY_METADATA);
         filter.addAction(SPOTIFY_PLAYBACK);
         try {
-            // These cross-app events need an exported runtime receiver on newer Android. Kav's extension API has
-            // no stop callback. Like the existing scan worker, the receiver lasts until Kav's process closes.
             if (android.os.Build.VERSION.SDK_INT >= 33) app.registerReceiver(spotifyReceiver, filter, Context.RECEIVER_EXPORTED);
             else app.registerReceiver(spotifyReceiver, filter);
             receiverRegistered = true;
-        } catch (RuntimeException ignored) {
-            // Device/runtime may reject registration. The existing permission-on path is unaffected.
-        }
+        } catch (RuntimeException ignored) { }
     }
 
     private void unsubscribeSpotify() {
         if (!receiverRegistered) return;
         receiverRegistered = false;
         try { app.unregisterReceiver(spotifyReceiver); }
-        catch (RuntimeException ignored) { /* Receiver already unavailable. */ }
+        catch (RuntimeException ignored) { }
     }
 
     private void refreshSpotify() {
@@ -244,11 +213,11 @@ public class Media implements KavExtension {
         if (expiresIn > 0) spotifyExpiry = worker.schedule(this::refreshSpotify, expiresIn, TimeUnit.MILLISECONDS);
     }
 
-    // The connected account replaces the broadcast path; while it has nothing fresh, the broadcast still shows.
     private NowPlaying displayBanner() {
         if (connection != null && connection.isConnected() && apiNow != null
                 && SystemClock.elapsedRealtime() - apiAt < SpotifyBroadcastState.TRACK_TTL_MS) {
-            return new NowPlaying(apiNow.title, apiNow.artist, "", apiNow.playing, apiArt, null, apiNow.url);
+            return new NowPlaying(apiNow.title, apiNow.artist, "", apiNow.playing, null, null, null,
+                apiNow.positionMs, apiNow.durationMs, apiAt);
         }
         return fallbackBanner();
     }
@@ -276,12 +245,8 @@ public class Media implements KavExtension {
     private void clearApiSnapshot() {
         apiNow = null;
         apiAt = Long.MIN_VALUE;
-        apiArt = null;
-        apiArtUrl = null;
     }
 
-    // Polls the Web API while connected: soon enough to catch the next track while playing, rarely while idle,
-    // and backing off on errors and rate limits. Art is fetched once per track and kept only in memory.
     private void pollApi() {
         apiPoll = null;
         if (!navVisible || !connection.isConnected()) return;
@@ -291,9 +256,8 @@ public class Media implements KavExtension {
             apiBackoffMs = 0;
             apiNow = poll.now;
             apiAt = SystemClock.elapsedRealtime();
-            if (navVisible && connection.isConnected()) fetchApiArt();
-            if (apiNow != null && apiNow.playing && apiNow.durationMs > apiNow.progressMs) {
-                delay = Math.min(apiNow.durationMs - apiNow.progressMs + API_TRACK_EXTRA_MS, API_PLAYING_MAX_MS);
+            if (apiNow != null && apiNow.playing && apiNow.durationMs > apiNow.positionMs) {
+                delay = Math.min(apiNow.durationMs - apiNow.positionMs + API_TRACK_EXTRA_MS, API_PLAYING_MAX_MS);
             } else {
                 delay = API_IDLE_MS;
             }
@@ -308,43 +272,17 @@ public class Media implements KavExtension {
         startApiPolling();
     }
 
-    private void fetchApiArt() {
-        if (apiNow == null) {
-            apiArt = null;
-            apiArtUrl = null;
-            return;
-        }
-        String url = apiNow.artUrl;
-        if (url != null && url.equals(apiArtUrl) && apiArt != null) return;
-        apiArt = null;
-        apiArtUrl = null;
-        if (url == null) return;
-        try {
-            byte[] data = SpotifyApi.downloadImage(url);
-            android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
-            if (bounds.outWidth < 1 || bounds.outHeight < 1 || bounds.outWidth > 1024 || bounds.outHeight > 1024) return;
-            apiArt = smallArt(android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length), artPx);
-            apiArtUrl = url;
-        } catch (RuntimeException | java.io.IOException ignored) {
-            // No art this time; the banner still shows title and artist, and the next poll retries.
-        }
-    }
-
     private void observeAccess() {
         try {
             app.getContentResolver().registerContentObserver(Settings.Secure.getUriFor(LISTENER_SETTING), false, accessObserver);
-        } catch (RuntimeException ignored) {
-            // Restarting Kav re-checks the grant even if the device refuses this observer.
-        }
+        } catch (RuntimeException ignored) { }
         updateAccess();
     }
 
     private void updateAccess() {
         boolean grant = false;
         try { grant = hasAccess(app, listenerComponent); }
-        catch (RuntimeException ignored) { /* Missing or unavailable access. */ }
+        catch (RuntimeException ignored) { }
         accessGranted = grant;
         if (grant) {
             unsubscribeSpotify();
@@ -371,7 +309,7 @@ public class Media implements KavExtension {
     private NowPlaying spotifyBanner() {
         SpotifyBroadcastState.Snapshot now = spotify.snapshot(SystemClock.elapsedRealtime());
         if (now == null) return null;
-        return new NowPlaying(now.title, now.artist, "", false, null, null, null);
+        return new NowPlaying(now.title, now.artist, "", false, null, null, null, 0, 0, 0);
     }
 
     @Override public void start(final Kav kav) {
@@ -381,7 +319,6 @@ public class Media implements KavExtension {
         this.connection = new SpotifyConnection(app);
         kav.settingsScreen((c, ignored) -> setup(c));
         this.ui = new Handler(Looper.getMainLooper());
-        this.artPx = Math.max(1, Math.round(48 * app.getResources().getDisplayMetrics().density));
         this.banner = (c, about) -> {
             final NowPlaying now = shown;
             if (now == null && !connection.isConnected()) return null;
@@ -429,7 +366,6 @@ public class Media implements KavExtension {
         try {
             if (manager != null) next = describe(pick(manager.getActiveSessions(listenerComponent)), sessionNow);
         } catch (RuntimeException e) {
-            // Access may have changed, or Android did not return a usable session list.
             updateAccess();
             if (!accessGranted) return;
         }
@@ -446,7 +382,6 @@ public class Media implements KavExtension {
     }
 
     private void redraw() {
-        // Release the slot before reading latest, so a concurrent change is either seen now or queues the next check.
         redrawPending.set(false);
         final NowPlaying next = latest;
         if (sameDisplay(shown, next)) return;
@@ -458,8 +393,6 @@ public class Media implements KavExtension {
         return first == null ? second == null : first.sameBanner(second);
     }
 
-    // How active a playback state is: 2 playing, 1 moving between tracks (buffering, seeking, skipping), 0 paused,
-    // -1 anything else (stopped, idle, error, connecting): nothing playing, nothing to show.
     static int rankOf(int state) {
         switch (state) {
             case PlaybackState.STATE_PLAYING: return 2;
@@ -474,17 +407,11 @@ public class Media implements KavExtension {
         }
     }
 
-    // The session most worth showing: playing beats buffering/skipping, which beats paused; ties go to the session
-    // whose playback position moved most recently. A session without a playback state gives no evidence of playback
-    // and is left out; one with an active state but no metadata still counts and shows the app's name. Null when no
-    // session qualifies.
     private static final class Player {
         final MediaController controller;
         final int state;
-
         Player(MediaController controller, int state) {
-            this.controller = controller;
-            this.state = state;
+            this.controller = controller; this.state = state;
         }
     }
 
@@ -497,37 +424,27 @@ public class Media implements KavExtension {
         for (MediaController mc : sessions) {
             if (mc == null) continue;
             final PlaybackState ps;
-            try {
-                ps = mc.getPlaybackState();
-            } catch (RuntimeException e) {
-                continue;
-            }
+            try { ps = mc.getPlaybackState(); }
+            catch (RuntimeException e) { continue; }
             if (ps == null) continue;
             int state = ps.getState();
             int rank = rankOf(state);
             if (rank < 0) continue;
             long moved = ps.getLastPositionUpdateTime();
             if (rank > bestRank || (rank == bestRank && moved > bestTime)) {
-                best = mc;
-                bestRank = rank;
-                bestState = state;
-                bestTime = moved;
+                best = mc; bestRank = rank; bestState = state; bestTime = moved;
             }
         }
         return best == null ? null : new Player(best, bestState);
     }
 
-    // The banner's snapshot of one session, reusing the previous artwork while the same track is on.
     private NowPlaying describe(Player player, NowPlaying previous) {
         if (player == null) return null;
         try {
             MediaController mc = player.controller;
-            // A player can report an active state with no metadata at all: show the app's name.
             MediaMetadata md = mc.getMetadata();
             String pkg = mc.getPackageName();
             String label = labelFor(pkg);
-            // Some players report no title: take the display title or album, then the app's name, so every active
-            // session can show something.
             String title = null;
             String artist = "";
             String id = "";
@@ -538,7 +455,6 @@ public class Media implements KavExtension {
                 artist = Objects.toString(md.getString(MediaMetadata.METADATA_KEY_ARTIST), "");
                 id = Objects.toString(md.getString(MediaMetadata.METADATA_KEY_MEDIA_ID), "");
             }
-            // Only the song and its artist show. The player's name is the fallback for a session with no title.
             String sub;
             if (title == null || title.isEmpty()) {
                 title = label;
@@ -547,25 +463,29 @@ public class Media implements KavExtension {
                 sub = artist;
             }
             String track = pkg + "\n" + id + "\n" + title + "\n" + artist;
-            final boolean sameTrack = previous != null && track.equals(previous.track);
-            if (!sameTrack) artLookups = 0;
-            Bitmap art = sameTrack ? previous.art : null;
-            // Retry missing artwork a bounded number of times; scale each cover only once for the current track.
-            if (art == null && md != null && artLookups < MAX_ART_LOOKUPS) {
-                artLookups++;
-                Bitmap b = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
-                if (b == null) b = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
-                if (b == null) b = md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
-                art = smallArt(b, artPx);
-            }
-            return new NowPlaying(title, sub, track, player.state == PlaybackState.STATE_PLAYING, art, mc, null);
+            long dur = 0, pos = 0, at = SystemClock.elapsedRealtime();
+            try {
+                PlaybackState ps = mc.getPlaybackState();
+                if (md != null) dur = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
+                if (ps != null) {
+                    pos = ps.getPosition();
+                    long last = ps.getLastPositionUpdateTime();
+                    if (player.state == PlaybackState.STATE_PLAYING && last > 0) {
+                        long delta = at - last;
+                        if (delta > 0) pos += delta;
+                    }
+                }
+            } catch (RuntimeException ignored) { }
+            if (dur < 0) dur = 0;
+            if (pos < 0) pos = 0;
+            if (dur > 0 && pos > dur) pos = dur;
+            return new NowPlaying(title, sub, track, player.state == PlaybackState.STATE_PLAYING, null, mc, null,
+                pos, dur, at);
         } catch (RuntimeException e) {
             return null;
         }
     }
 
-    // The player app's name, once per package: the familiar name for a common player, else the app's own name,
-    // else a readable form of its package when Android hides the app from Kav.
     private String labelFor(String pkg) {
         String label = labels.get(pkg);
         if (label != null) return label;
@@ -576,16 +496,13 @@ public class Media implements KavExtension {
             try {
                 CharSequence l = app.getPackageManager().getApplicationLabel(app.getPackageManager().getApplicationInfo(pkg, 0));
                 if (l != null && l.length() > 0) label = l.toString();
-            } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException e) {
-                // Android 11+ can hide other apps from Kav; fall through to the package name.
-            }
+            } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException e) { }
         }
         if (label == null) label = packageLabel(pkg);
         labels.put(pkg, label);
         return label;
     }
 
-    // "com.google.android.apps.pocketcasts" -> "Pocketcasts": the first segment that is not a company or store prefix.
     static String packageLabel(String pkg) {
         for (String part : pkg.split("\\.")) {
             if (part.isEmpty() || part.equals("com") || part.equals("org") || part.equals("net")
@@ -598,16 +515,6 @@ public class Media implements KavExtension {
         return pkg;
     }
 
-    private static Bitmap smallArt(Bitmap b, int size) {
-        if (b == null) return null;
-        int w = b.getWidth(), h = b.getHeight();
-        int max = Math.max(w, h);
-        if (max <= size) return b;
-        return Bitmap.createScaledBitmap(b, Math.max(1, Math.round(w * (float) size / max)),
-            Math.max(1, Math.round(h * (float) size / max)), true);
-    }
-
-    // Match the title's first strong character; use the artist, then Kav's locale for neutral text.
     static boolean bannerRtl(String title, String artist, boolean localeHe) {
         int dir = strongDirection(title);
         if (dir == 0) dir = strongDirection(artist);
@@ -628,66 +535,58 @@ public class Media implements KavExtension {
         return 0;
     }
 
-    private View view(Context c, NowPlaying n) {
-        float d = c.getResources().getDisplayMetrics().density;
-        boolean rtl = bannerRtl(n.title, n.sub, localeHe);
-        int side = dp(c, 48);
-        int gap = dp(c, 10);
-        // The art sits at the start edge (a Hebrew banner is the mirror), and the song's text is centred in the
-        // rest. No controls: the card is display-only.
-        FrameLayout box = new FrameLayout(c);
-        box.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        box.setMinimumHeight(side + 2 * gap);
-        // Kav's card wraps its view, and a card in a right-to-left screen puts a narrow view at the right: take the whole
-        // width, so the art sits at the box's own edge.
-        box.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        box.setMinimumWidth(c.getResources().getDisplayMetrics().widthPixels - (int) (80 * d));
+    private static String fmt(long ms) {
+        long s = Math.max(0, ms) / 1000;
+        return (s / 60) + ":" + String.format(java.util.Locale.US, "%02d", s % 60);
+    }
 
+    private static void addPosition(Context c, LinearLayout col, NowPlaying n, int color) {
+        if (n.durMs <= 0) return;
+        final TextView pos = new TextView(c);
+        pos.setTextSize(12);
+        pos.setTextColor(color);
+        pos.setSingleLine(true);
+        pos.setGravity(android.view.Gravity.CENTER);
+        pos.setTextDirection(View.TEXT_DIRECTION_LTR);
+        final long base = n.posMs, dur = n.durMs, at = n.atMs;
+        final boolean playing = n.playing;
+        final Runnable tick = new Runnable() {
+            @Override public void run() {
+                long p = base;
+                if (playing) { long d = SystemClock.elapsedRealtime() - at; if (d > 0) p += d; }
+                if (p < 0) p = 0;
+                if (p > dur) p = dur;
+                pos.setText(fmt(p) + " / " + fmt(dur));
+                if (playing) pos.postDelayed(this, 1000);
+            }
+        };
+        pos.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { pos.removeCallbacks(tick); tick.run(); }
+            @Override public void onViewDetachedFromWindow(View v) { pos.removeCallbacks(tick); }
+        });
+        col.addView(pos, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private View view(Context c, NowPlaying n) {
+        boolean rtl = bannerRtl(n.title, n.sub, localeHe);
         LinearLayout col = new LinearLayout(c);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(rtl ? android.view.Gravity.RIGHT : android.view.Gravity.LEFT);
-        TextView title = new TextView(c);
-        title.setText(n.title);
-        title.setTextSize(16);
+        col.setGravity(android.view.Gravity.CENTER);
+        col.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        col.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.setMinimumWidth(c.getResources().getDisplayMetrics().widthPixels - dp(c, 80));
+        TextView title = line(c, n.title, 16, 0xFFFFFFFF, true);
         title.setSingleLine(true);
-        // A title too long for the card scrolls sideways (marquee); one that fits stays put.
         title.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
         title.setMarqueeRepeatLimit(-1);
         title.setSelected(true);
-        title.setGravity(android.view.Gravity.CENTER);
-        title.setTextColor(0xFFFFFFFF);
-        title.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-        TextView sub = new TextView(c);
-        sub.setText(n.sub);
-        sub.setTextSize(13);
-        sub.setSingleLine(true);
-        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        sub.setGravity(android.view.Gravity.CENTER);
-        sub.setTextColor(0xFFB0B0B8);
-        sub.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-        col.addView(title, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        col.addView(sub, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
-        cp.setMarginStart(side + gap);
-        box.addView(col, cp);
-
-        if (n.art != null) {
-            ImageView img = new ImageView(c);
-            img.setImageBitmap(n.art);
-            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            final float rad = 10 * c.getResources().getDisplayMetrics().density;
-            img.setOutlineProvider(new ViewOutlineProvider() {
-                @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), rad); }
-            });
-            img.setClipToOutline(true);
-            box.addView(img, new FrameLayout.LayoutParams(side, side, android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL));
-        } else {
-            box.addView(musicNote(c), new FrameLayout.LayoutParams(side, side,
-                android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL));
-        }
-
-        return box;
+        col.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (!n.sub.isEmpty()) addLine(c, col, n.sub, 13, 0xFFB0B0B8, 1, true, true);
+        addPosition(c, col, n, 0xFFB0B0B8);
+        return col;
     }
 
     private static TextView line(Context c, String text, int sp, int color, boolean centered) {
@@ -717,67 +616,18 @@ public class Media implements KavExtension {
         return Math.round(size * c.getResources().getDisplayMetrics().density);
     }
 
-    // Local black-and-white fallback when no cover bitmap is available. It is decorative, not a control.
-    private static View musicNote(final Context c) {
-        final float d = c.getResources().getDisplayMetrics().density;
-        View note = new View(c) {
-            private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-            private final android.graphics.Path flag = new android.graphics.Path();
-
-            @Override protected void onDraw(android.graphics.Canvas cv) {
-                p.setColor(0xFFFFFFFF);
-                float s = getHeight() / 48f;
-                float headW = 12 * s, headH = 9 * s, headCx = 19 * s, headCy = 35 * s;
-                float stemL = headCx + headW / 2 - 2 * s, stemT = 9 * s;
-                cv.drawOval(headCx - headW / 2, headCy - headH / 2, headCx + headW / 2, headCy + headH / 2, p);
-                cv.drawRect(stemL, stemT, stemL + 2.6f * s, headCy, p);
-                flag.rewind();
-                flag.moveTo(stemL + 2.6f * s, stemT);
-                flag.cubicTo(stemL + 12 * s, stemT + 3 * s, stemL + 12 * s, stemT + 10 * s, stemL + 7 * s, stemT + 17 * s);
-                flag.cubicTo(stemL + 10 * s, stemT + 10 * s, stemL + 9 * s, stemT + 5 * s, stemL + 2.6f * s, stemT + 5 * s);
-                flag.close();
-                cv.drawPath(flag, p);
-            }
-        };
-        android.graphics.drawable.GradientDrawable tile = new android.graphics.drawable.GradientDrawable();
-        tile.setColor(0xFF191919);
-        tile.setCornerRadius(10 * d);
-        tile.setStroke(Math.max(1, Math.round(d)), 0xFF343434);
-        note.setBackground(tile);
-        note.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        return note;
-    }
-
     private View spotifyView(Context c, NowPlaying n) {
         int ink = 0xFFF1F1F1, subtle = 0xFFC5C5CE;
-        int side = dp(c, 48), gap = dp(c, 10);
         boolean rtl = bannerRtl(n.title, n.sub, localeHe);
-        FrameLayout box = new FrameLayout(c);
-        darkCard(c, box);
-        box.setPadding(dp(c, 12), dp(c, 9), dp(c, 12), dp(c, 9));
-        box.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT));
-        box.setMinimumWidth(Math.max(1, c.getResources().getDisplayMetrics().widthPixels - dp(c, 80)));
-        box.setMinimumHeight(side + dp(c, 18));
-        // Title and artist are centred. The art (or note) sits at the edge matching the song's language.
-        box.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        if (n.art != null) {
-            // Web API cover art shows unaltered: square images scaled proportionally, never cropped or overlaid.
-            ImageView img = new ImageView(c);
-            img.setImageBitmap(n.art);
-            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            box.addView(img, new FrameLayout.LayoutParams(side, side,
-                android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL));
-        } else {
-            box.addView(musicNote(c), new FrameLayout.LayoutParams(side, side,
-                android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL));
-        }
         LinearLayout col = new LinearLayout(c);
+        darkCard(c, col);
         col.setOrientation(LinearLayout.VERTICAL);
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
-        cp.setMarginStart(side + gap);
-        box.addView(col, cp);
+        col.setGravity(android.view.Gravity.CENTER);
+        col.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        col.setPadding(dp(c, 12), dp(c, 9), dp(c, 12), dp(c, 9));
+        col.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.setMinimumWidth(Math.max(1, c.getResources().getDisplayMetrics().widthPixels - dp(c, 80)));
         TextView title = line(c, n.title, 16, ink, true);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
@@ -786,28 +636,8 @@ public class Media implements KavExtension {
         col.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT));
         if (!n.sub.isEmpty()) addLine(c, col, n.sub, 13, subtle, 1, true, true);
-        if (n.link != null) {
-            // Cover art from the Web API carries Spotify attribution and taps through to the track's own page.
-            ImageView mark = new ImageView(c);
-            mark.setImageBitmap(SpotifyMark.WHITE);
-            mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            LinearLayout.LayoutParams logo = new LinearLayout.LayoutParams(Math.max(70, dp(c, 72)), dp(c, 20));
-            logo.gravity = android.view.Gravity.CENTER_HORIZONTAL;
-            logo.topMargin = dp(c, 10);
-            logo.bottomMargin = dp(c, 8);
-            col.addView(mark, logo);
-            box.setOnClickListener(v -> {
-                try {
-                    android.content.Intent open = new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse(n.link));
-                    open.addCategory(android.content.Intent.CATEGORY_BROWSABLE);
-                    open.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                    c.startActivity(open);
-                } catch (RuntimeException ignored) { /* No browser available. */ }
-            });
-        }
-        return box;
+        addPosition(c, col, n, subtle);
+        return col;
     }
 
     private static void darkCard(Context c, View view) {
@@ -867,14 +697,16 @@ public class Media implements KavExtension {
     }
 
     private void addConnection(Context c, LinearLayout col, boolean he, int ink, int subtle) {
-        addLine(c, col, he ? "חיבור חשבון Spotify (ניסוי)" : "Spotify account connection (preview)",
+        addLine(c, col, he ? "חיבור חשבון Spotify" : "Spotify account connection",
             16, ink, 18, false, false);
         addLine(c, col,
-            he ? "אופציונלי. קריאה בלבד של מה שמתנגן, בלי שליטה בניגון ובלי גישה להתראות. כשהחשבון מחובר הכרטיס מציג שיר ועטיפה מ־Spotify; בלי חיבור, השידור מהמכשיר ממשיך לעבוד."
-               : "Optional. Read-only access to what's playing, with no playback controls or notification access. While connected the card shows the song and cover art from Spotify; without a connection, device broadcast still works.",
+            he ? "אופציונלי. קריאה בלבד של מה שמתנגן, בלי שליטה בניגון. כשהחשבון מחובר הכרטיס מציג שיר, אמן ומיקום מ־Spotify; בלי חיבור, השידור מהמכשיר ממשיך לעבוד."
+               : "Optional. Read-only access to what's playing, with no playback controls. While connected the card shows the song, artist and position from Spotify; without a connection, device broadcast still works.",
             14, subtle, 5, false, false);
-        addLine(c, col, he ? "פרטיות: הכרטיס מבקש מ־Spotify את פרטי השיר והעטיפה רק כשהניווט מוצג. המידע נשאר בזיכרון הטלפון ולא נשלח לשרת של Kav. אסימון הרענון נשמר מוצפן במכשיר ונמחק בניתוק. התוסף לא משתמש בעוגיות; מסך הכניסה של Spotify נפתח בדפדפן ופועל לפי מדיניות Spotify."
-            : "Privacy: The card asks Spotify for the track and cover only while navigation is on screen. Playback details stay in phone memory and are not sent to a Kav server. The refresh token is encrypted on this device and removed on disconnect. This extension does not use cookies; Spotify's sign-in page opens in your browser under Spotify's own privacy policy.", 13, subtle, 6, false, false);
+        addLine(c, col,
+            he ? "פרטיות: הסיסמה נשלחת ל־Spotify פעם אחת ואינה נשמרת. הכרטיס מבקש מ־Spotify את פרטי השיר רק כשהניווט מוצג. המידע נשאר בזיכרון הטלפון ולא נשלח לשרת של Kav. אסימון החשבון נשמר מוצפן במכשיר ונמחק בניתוק."
+               : "Privacy: The password is sent to Spotify once and is not stored. The card asks Spotify for the track only while navigation is on screen. Playback details stay in phone memory and are not sent to a Kav server. The account credential is encrypted on this device and removed on disconnect.",
+            13, subtle, 6, false, false);
         addConnectionStatus(c, col, he, subtle);
     }
 
@@ -884,6 +716,23 @@ public class Media implements KavExtension {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         statusParams.topMargin = dp(c, 8);
         col.addView(status, statusParams);
+
+        android.widget.EditText email = new android.widget.EditText(c);
+        email.setHint(he ? "אימייל או שם משתמש" : "Email or username");
+        email.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+            | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        email.setSingleLine(true);
+        col.addView(email, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        android.widget.EditText password = new android.widget.EditText(c);
+        password.setHint(he ? "סיסמה" : "Password");
+        password.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+            | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setSingleLine(true);
+        col.addView(password, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         android.widget.Button connect = new android.widget.Button(c);
         android.widget.Button disconnect = new android.widget.Button(c);
         connect.setText(he ? "חיבור Spotify" : "Connect Spotify");
@@ -895,26 +744,30 @@ public class Media implements KavExtension {
             col.addView(button, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
+
         SpotifyConnection.Listener render = state -> {
-            boolean offer = state == SpotifyConnection.Status.DISCONNECTED || state == SpotifyConnection.Status.FAILED;
+            boolean offer = state == SpotifyConnection.Status.DISCONNECTED
+                || state == SpotifyConnection.Status.FAILED;
             connect.setVisibility(offer ? View.VISIBLE : View.GONE);
-            disconnect.setVisibility(state == SpotifyConnection.Status.CONNECTED || state == SpotifyConnection.Status.CONNECTING
+            email.setVisibility(offer ? View.VISIBLE : View.GONE);
+            password.setVisibility(offer ? View.VISIBLE : View.GONE);
+            disconnect.setVisibility(state == SpotifyConnection.Status.CONNECTED
+                || state == SpotifyConnection.Status.CONNECTING
                 || state == SpotifyConnection.Status.FAILED ? View.VISIBLE : View.GONE);
-            disconnect.setText(state == SpotifyConnection.Status.CONNECTING ? (he ? "ביטול" : "Cancel")
-                : (he ? "ניתוק" : "Disconnect"));
+            disconnect.setText(state == SpotifyConnection.Status.CONNECTING
+                ? (he ? "ביטול" : "Cancel") : (he ? "ניתוק" : "Disconnect"));
             switch (state) {
                 case NOT_CONFIGURED:
                     status.setText(he ? "חיבור לחשבון עדיין לא הוגדר." : "Account connection is not configured yet."); break;
                 case CONNECTED:
-                    status.setText(he ? "מחובר. אפשר לבטל גישה גם דרך האפליקציות בחשבון Spotify."
-                        : "Connected. You can also remove access in your Spotify account's Apps settings."); break;
+                    status.setText(he ? "מחובר." : "Connected."); break;
                 case CONNECTING:
-                    status.setText(he ? "אשר בדפדפן ואז חזור ל־Kav." : "Approve in the browser, then return to Kav."); break;
+                    status.setText(he ? "מתחבר ל־Spotify…" : "Signing in to Spotify…"); break;
                 case CHECKING:
                     status.setText(he ? "בודק חיבור…" : "Checking connection…"); break;
                 case FAILED:
-                    status.setText(he ? "החיבור לא הושלם. אפשר לנסות שוב או לנקות את החיבור המקומי."
-                        : "Could not finish. You can try again or clear the local connection."); break;
+                    status.setText(he ? "החיבור לא הושלם. אפשר לנסות שוב."
+                        : "Could not finish. You can try again."); break;
                 default:
                     status.setText(he ? "לא מחובר." : "Not connected.");
             }
@@ -924,11 +777,19 @@ public class Media implements KavExtension {
             @Override public void onViewAttachedToWindow(View view) { connection.observe(render); }
             @Override public void onViewDetachedFromWindow(View view) { connection.unobserve(render); }
         });
-        connect.setOnClickListener(v -> connection.connect(c));
+        connect.setOnClickListener(v -> {
+            String e = email.getText().toString().trim();
+            String p = password.getText().toString();
+            if (e.isEmpty() || p.isEmpty()) {
+                status.setText(he ? "צריך למלא אימייל וסיסמה." : "Enter an email and password.");
+                return;
+            }
+            password.setText("");
+            connection.connect(e, p);
+        });
         disconnect.setOnClickListener(v -> connection.disconnect());
     }
 
-    // Check the opt-in silently. Never launch a settings screen or request access.
     private static boolean hasAccess(Context app, ComponentName listener) {
         if (android.os.Build.VERSION.SDK_INT >= 27) {
             android.app.NotificationManager notifications = app.getSystemService(android.app.NotificationManager.class);
