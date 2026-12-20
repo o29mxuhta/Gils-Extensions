@@ -189,8 +189,8 @@ final class SpotifyConnection {
         android.content.SharedPreferences p =
             app.getSharedPreferences("kavext.spotify-card-private.device", Context.MODE_PRIVATE);
         String id = p.getString("id", null);
-        if (id != null && id.length() >= 16) return id;
-        byte[] b = new byte[16];
+        if (id != null && id.length() >= 40) return id;
+        byte[] b = new byte[20];
         new java.security.SecureRandom().nextBytes(b);
         StringBuilder sb = new StringBuilder();
         for (byte x : b) sb.append(String.format(java.util.Locale.US, "%02x", x));
