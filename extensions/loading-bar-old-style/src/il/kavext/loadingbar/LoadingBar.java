@@ -3,6 +3,7 @@ package il.kavext.loadingbar;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
@@ -15,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -69,6 +71,62 @@ public class LoadingBar implements KavExtension {
         kav.part("update.status", "after", (ctx, about) -> new PartBar(ctx, kav.ui(), about).root());
     }
 
+
+    // The look chosen on the extension's page. Both bars read it when they are made, the one in Kav's update prompt and
+    // the one on the page, so a choice made here is what Kav's own prompt draws.
+    static final String PREFS = "loading-bar-old-style";
+    static final String KEY_COLOR = "color";
+    static final String KEY_STYLE = "style";
+    static final String[] COLORS = {"accent", "blue", "green", "orange", "purple"};
+    static final int[] COLOR_ARGB = {0, 0xFF3B82F6, 0xFF22A06B, 0xFFF59E0B, 0xFF8B5CF6};
+    static final String[] STYLES = {"classic", "segments", "thin", "stripes"};
+
+    static SharedPreferences prefs(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    static String chosenColor(Context ctx) {
+        return prefs(ctx).getString(KEY_COLOR, "accent");
+    }
+
+    static String chosenStyle(Context ctx) {
+        return prefs(ctx).getString(KEY_STYLE, "classic");
+    }
+
+    static void choose(Context ctx, String key, String value) {
+        prefs(ctx).edit().putString(key, value).apply();
+    }
+
+    // "accent" is Kav's own accent colour as the theme sets it now, so the bar follows the colour chosen in Kav.
+    static int colorFor(KavUi ui, String key) {
+        for (int i = 1; i < COLORS.length; i++) {
+            if (COLORS[i].equals(key)) return COLOR_ARGB[i];
+        }
+        int accent = ui.color("accent");
+        return accent == 0 ? COLOR_ARGB[1] : accent;
+    }
+
+    static String colorName(String key, boolean hebrew) {
+        String k = key == null ? "accent" : key;
+        switch (k) {
+            case "blue": return hebrew ? "\u05db\u05d7\u05d5\u05dc" : "Blue";
+            case "green": return hebrew ? "\u05d9\u05e8\u05d5\u05e7" : "Green";
+            case "orange": return hebrew ? "\u05db\u05ea\u05d5\u05dd" : "Orange";
+            case "purple": return hebrew ? "\u05e1\u05d2\u05d5\u05dc" : "Purple";
+            default: return hebrew ? "\u05e6\u05d1\u05e2 \u05d4\u05d4\u05d3\u05d2\u05e9\u05d4" : "Accent";
+        }
+    }
+
+    static String styleName(String key, boolean hebrew) {
+        String k = key == null ? "classic" : key;
+        switch (k) {
+            case "segments": return hebrew ? "\u05de\u05e7\u05d8\u05e2\u05d9\u05dd" : "Segments";
+            case "thin": return hebrew ? "\u05d3\u05e7" : "Thin";
+            case "stripes": return hebrew ? "\u05e4\u05e1\u05d9\u05dd" : "Stripes";
+            default: return hebrew ? "\u05e7\u05dc\u05d0\u05e1\u05d9" : "Classic";
+        }
+    }
+
     // The bar inside Kav's own update prompt. about: {"version": "5.5-fork.19", "share": 0.42}, share -1 when nothing is
     // downloading, in which case this draws nothing at all.
     static final class PartBar {
@@ -90,7 +148,7 @@ public class LoadingBar implements KavExtension {
             int pad = Math.round(ui.dp("gap2"));
             row.setPadding(0, pad, 0, pad);
 
-            bar = new Bar(ctx, ui.color("fillStrong"), ui.color("accent"), Math.round(ui.dp("badge")));
+            bar = new Bar(ctx, ui.color("fillStrong"), colorFor(ui, chosenColor(ctx)), Math.round(ui.dp("badge")), chosenStyle(ctx));
             row.addView(bar, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             share = new TextView(ctx);
@@ -120,6 +178,7 @@ public class LoadingBar implements KavExtension {
         final boolean hebrew;
         final Handler main = new Handler(Looper.getMainLooper());
         final LinearLayout root;
+        final LinearLayout settings;
         final Bar bar;
         final TextView share;
         final TextView status;
@@ -138,6 +197,10 @@ public class LoadingBar implements KavExtension {
 
             root.addView(ui.header(ctx, hebrew ? "פס טעינה בסגנון הישן" : "Loading bar, old style"));
 
+            settings = new LinearLayout(ctx);
+            settings.setOrientation(LinearLayout.VERTICAL);
+            root.addView(settings);
+
             status = new TextView(ctx);
             status.setTextSize(ui.textSize("body"));
             status.setTextColor(ui.color("text"));
@@ -150,7 +213,7 @@ public class LoadingBar implements KavExtension {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, statusPad, 0, statusPad);
 
-            bar = new Bar(ctx, ui.color("fillStrong"), ui.color("accent"), Math.round(ui.dp("badge")));
+            bar = new Bar(ctx, ui.color("fillStrong"), colorFor(ui, chosenColor(ctx)), Math.round(ui.dp("badge")), chosenStyle(ctx));
             row.addView(bar, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             share = new TextView(ctx);
@@ -163,8 +226,8 @@ public class LoadingBar implements KavExtension {
 
             TextView note = new TextView(ctx);
             note.setText(hebrew
-                    ? "התוסף מוריד את העדכון של האפליקציה שבתוכה הוא רץ ומציג את ההורדה האמיתית: Kav Dev מקבל את הגרסאות של הפורק, ו-Kav הרשמית את אלה של Kav. לפני ההתקנה הוא בודק שהקובץ חתום כמו האפליקציה שמותקנת, ואז אנדרואיד מציגה את חלון ההתקנה שלה. העדכון שבתוך Kav ממשיך להציע את אותה גרסה בעצמו."
-                    : "The extension downloads the update of the app it runs in and shows the real download: Kav Dev takes the fork's releases, official Kav takes Kav's own. Before installing it checks the file is signed as the installed app is, and then Android shows its own install prompt. Kav's own updater still offers the same release.");
+                    ? "הסגנון והצבע שנבחרים כאן הם מה שהפס יצייר גם בחלון העדכון של Kav ובהגדרות › עדכונים, בכל עדכון. \"צבע ההדגשה\" הוא הצבע שנבחר ב-Kav עצמה. התוסף מוריד את העדכון של האפליקציה שבתוכה הוא רץ ומציג את ההורדה האמיתית: Kav Dev מקבל את הגרסאות של הפורק, ו-Kav הרשמית את אלה של Kav. לפני ההתקנה הוא בודק שהקובץ חתום כמו האפליקציה שמותקנת, ואז אנדרואיד מציגה את חלון ההתקנה שלה."
+                    : "The style and colour chosen here are what the bar draws in Kav's own update prompt and in Settings › Updates too, on every update. \"Accent\" is the colour chosen in Kav itself. The extension downloads the update of the app it runs in and shows the real download: Kav Dev takes the fork's releases, official Kav takes Kav's own. Before installing it checks the file is signed as the installed app is, and then Android shows its own install prompt.");
             note.setTextSize(ui.textSize("caption"));
             note.setTextColor(ui.color("textTertiary"));
             int notePad = Math.round(ui.dp("gap4"));
@@ -173,11 +236,68 @@ public class LoadingBar implements KavExtension {
 
             root.addView(ui.button(ctx, hebrew ? "בדיקת עדכון" : "Check for update", true, this::check));
 
+            showSettings();
             showInstalled();
         }
 
         View root() {
             return root;
+        }
+
+        // The look, with a preview of it, on the page Gil opens from Kav's extensions list. Every change is saved and
+        // applied to this page's bar at once; the bar in Kav's update prompt reads the same saved choice.
+        void showSettings() {
+            settings.removeAllViews();
+            String style = chosenStyle(ctx);
+            String color = chosenColor(ctx);
+            int pad = Math.round(ui.dp("gap3"));
+
+            Bar preview = new Bar(ctx, ui.color("fillStrong"), colorFor(ui, color), Math.round(ui.dp("badge")), style);
+            preview.setShare(0.45f);
+            settings.addView(preview, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            TextView label = new TextView(ctx);
+            label.setText((hebrew ? "תצוגה מקדימה · " : "Preview · ") + styleName(style, hebrew) + " · " + colorName(color, hebrew));
+            label.setTextSize(ui.textSize("caption"));
+            label.setTextColor(ui.color("textTertiary"));
+            label.setPadding(0, pad, 0, pad);
+            settings.addView(label);
+
+            settings.addView(ui.header(ctx, hebrew ? "סגנון" : "Style"));
+            LinearLayout styleRow = new LinearLayout(ctx);
+            styleRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (final String key : STYLES) {
+                styleRow.addView(ui.chip(ctx, styleName(key, hebrew), key.equals(style), () -> {
+                    choose(ctx, KEY_STYLE, key);
+                    applyLook();
+                    showSettings();
+                }));
+            }
+            HorizontalScrollView styleScroll = new HorizontalScrollView(ctx);
+            styleScroll.setHorizontalScrollBarEnabled(false);
+            styleScroll.addView(styleRow);
+            settings.addView(styleScroll);
+
+            settings.addView(ui.header(ctx, hebrew ? "צבע" : "Colour"));
+            LinearLayout colorRow = new LinearLayout(ctx);
+            colorRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (final String key : COLORS) {
+                colorRow.addView(ui.chip(ctx, colorName(key, hebrew), key.equals(color), () -> {
+                    choose(ctx, KEY_COLOR, key);
+                    applyLook();
+                    showSettings();
+                }));
+            }
+            HorizontalScrollView colorScroll = new HorizontalScrollView(ctx);
+            colorScroll.setHorizontalScrollBarEnabled(false);
+            colorScroll.addView(colorRow);
+            settings.addView(colorScroll);
+        }
+
+        void applyLook() {
+            bar.setColors(ui.color("fillStrong"), colorFor(ui, chosenColor(ctx)));
+            bar.setStyle(chosenStyle(ctx));
         }
 
         void showInstalled() {
@@ -435,21 +555,43 @@ public class LoadingBar implements KavExtension {
         return out;
     }
 
-    // The old bar: one straight track and a fill crossing it, no arrow and no spinner.
+    // The old bar: one straight track and a fill crossing it, no arrow and no spinner. Four looks, in the colour Kav's
+    // theme gives the accent unless another is chosen on the page.
     static final class Bar extends View {
         final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint stripe = new Paint(Paint.ANTI_ALIAS_FLAG);
         final RectF box = new RectF();
         final float radius;
-        final int height;
+        final float density;
+        int height;
+        int trackColor;
+        int fillColor;
+        String style = "classic";
         float share;
 
-        Bar(Context ctx, int trackColor, int fillColor, float radius) {
+        Bar(Context ctx, int trackColor, int fillColor, float radius, String style) {
             super(ctx);
             this.radius = radius;
-            this.height = Math.round(getResources().getDisplayMetrics().density * 6f);
-            track.setColor(trackColor);
-            fill.setColor(fillColor);
+            this.density = getResources().getDisplayMetrics().density;
+            this.trackColor = trackColor;
+            this.fillColor = fillColor;
+            stripe.setColor(0x40FFFFFF);
+            setStyle(style);
+        }
+
+        void setStyle(String style) {
+            this.style = style == null ? "classic" : style;
+            float dp = "thin".equals(this.style) ? 3f : ("segments".equals(this.style) ? 8f : 6f);
+            height = Math.round(density * dp);
+            requestLayout();
+            invalidate();
+        }
+
+        void setColors(int trackColor, int fillColor) {
+            this.trackColor = trackColor;
+            this.fillColor = fillColor;
+            invalidate();
         }
 
         void setShare(float value) {
@@ -465,12 +607,62 @@ public class LoadingBar implements KavExtension {
         @Override protected void onDraw(Canvas canvas) {
             float w = getWidth();
             float h = getHeight();
-            float r = Math.min(radius, h / 2f);
+            if (w <= 0f || h <= 0f) return;
+            fill.setColor(fillColor);
+
+            if ("segments".equals(style)) {
+                int count = 12;
+                float gap = density * 3f;
+                float segW = (w - gap * (count - 1)) / count;
+                if (segW <= 0f) return;
+                float done = share * count;
+                float rr = Math.min(density * 2f, segW / 2f);
+                for (int i = 0; i < count; i++) {
+                    float left = i * (segW + gap);
+                    box.set(left, 0f, left + segW, h);
+                    track.setColor(trackColor);
+                    canvas.drawRoundRect(box, rr, rr, track);
+                    float part = Math.max(0f, Math.min(1f, done - i));
+                    if (part > 0f) {
+                        box.set(left, 0f, left + segW * part, h);
+                        canvas.drawRoundRect(box, rr, rr, fill);
+                    }
+                }
+                return;
+            }
+
+            float rr = Math.min(radius, h / 2f);
+
+            if ("thin".equals(style)) {
+                box.set(0f, 0f, w, h);
+                track.setColor((trackColor & 0x00FFFFFF) | 0x40000000);
+                canvas.drawRoundRect(box, h / 2f, h / 2f, track);
+                if (share <= 0f) return;
+                box.set(0f, 0f, w * share, h);
+                canvas.drawRoundRect(box, h / 2f, h / 2f, fill);
+                return;
+            }
+
             box.set(0f, 0f, w, h);
-            canvas.drawRoundRect(box, r, r, track);
+            track.setColor(trackColor);
+            canvas.drawRoundRect(box, rr, rr, track);
             if (share <= 0f) return;
-            box.set(0f, 0f, w * share, h);
-            canvas.drawRoundRect(box, r, r, fill);
+            float filled = w * share;
+
+            if ("stripes".equals(style)) {
+                canvas.save();
+                box.set(0f, 0f, filled, h);
+                canvas.clipRect(box);
+                canvas.drawRect(box, fill);
+                float step = density * 7f;
+                for (float x = -h; x < filled + h; x += step) {
+                    canvas.drawLine(x, h, x + h, 0f, stripe);
+                }
+                canvas.restore();
+            } else {
+                box.set(0f, 0f, filled, h);
+                canvas.drawRoundRect(box, rr, rr, fill);
+            }
         }
     }
 }
