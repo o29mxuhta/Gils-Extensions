@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "name": "loading-bar-old-style",
+  "displayName": "Loading Bar Old style",
+  "displayNameHe": "פס טעינה בסגנון הישן",
+  "version": "1.0.0",
+  "release": 1,
+  "minKav": 48,
+  "api": 5,
+  "description": "The old straight loading bar, back as a look: a track, a fill that crosses it, and the percentage arrived beside it, on a page of its own. It is a look only. An extension has no access to Kav's update download, so this bar fills by itself and follows nothing real, and Kav draws what actually loads with its flying arrow. Nothing is downloaded, nothing is sent anywhere and nothing is collected.",
+  "descriptionHe": "פס הטעינה הישר של פעם, כמראה בלבד: מסילה, מילוי שעובר עליה, והאחוז שהגיע לצידה, בעמוד משלו. זה מראה בלבד. לתוסף אין גישה להורדת העדכון של Kav, ולכן הפס מתמלא מעצמו ולא עוקב אחרי שום דבר אמיתי, ואת מה שבאמת נטען Kav מציירת בחץ המעופף שלה. לא מוריד כלום, לא שולח לשום מקום ולא אוסף כלום.",
+  "native": {
+    "dex": "classes.dex",
+    "entry": "il.kavext.loadingbar.LoadingBar"
+  },
+  "contributions": [
+    {
+      "id": "screens",
+      "capability": "page.provide"
+    }
+  ],
+  "pages": [
+    {
+      "id": "bar",
+      "title": {
+        "en": "Loading bar",
+        "he": "פס טעינה"
+      }
+    }
+  ],
+  "reasons": {
+    "page.provide": {
+      "en": "A page showing the old straight loading bar as a look, not tied to a real download",
+      "he": "עמוד שמראה את פס הטעינה הישר של פעם כמראה בלבד, לא קשור להורדה אמיתית"
+    }
+  },
+  "issues": "https://github.com/o29mxuhta/Gils-Extensions/issues"
+}
