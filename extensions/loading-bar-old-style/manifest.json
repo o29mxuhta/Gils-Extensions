@@ -3,12 +3,12 @@
   "name": "loading-bar-old-style",
   "displayName": "Loading Bar Old style",
   "displayNameHe": "פס טעינה בסגנון הישן",
-  "version": "1.0.1",
-  "release": 2,
+  "version": "1.1.0",
+  "release": 3,
   "minKav": 48,
   "api": 5,
-  "description": "The old straight loading bar, back as a look: a track, a fill that crosses it, and the percentage arrived beside it, on a page of its own. It is a look only. An extension has no access to Kav's update download, so this bar fills by itself and follows nothing real, and Kav draws what actually loads with its flying arrow. Nothing is downloaded, nothing is sent anywhere and nothing is collected.",
-  "descriptionHe": "פס הטעינה הישר של פעם, כמראה בלבד: מסילה, מילוי שעובר עליה, והאחוז שהגיע לצידה, בעמוד משלו. זה מראה בלבד. לתוסף אין גישה להורדת העדכון של Kav, ולכן הפס מתמלא מעצמו ולא עוקב אחרי שום דבר אמיתי, ואת מה שבאמת נטען Kav מציירת בחץ המעופף שלה. לא מוריד כלום, לא שולח לשום מקום ולא אוסף כלום.",
+  "description": "The old straight loading bar, doing the work it was made for: it updates Kav Dev from the fork's own releases. It asks GitHub for the newest release, downloads the APK itself and draws the real download as the old bar with its percentage climbing, then checks the file is signed as the installed Kav Dev is, and hands it to Android's installer, whose own prompt is the last tap. It reads nothing else, sends nothing anywhere, and collects nothing. Kav's own updater still offers the same release; this is a second way to take it, with the bar the app no longer draws.",
+  "descriptionHe": "פס הטעינה הישר של פעם, עושה את העבודה שלשמה הוא קיים: מעדכן את Kav Dev מהגרסאות של הפורק. התוסף שואל את GitHub מה הגרסה האחרונה, מוריד את ה-APK בעצמו ומצייר את ההורדה האמיתית כפס הישן עם האחוזים עולים, ואז בודק שהקובץ חתום כמו ה-Kav Dev שמותקן ומוסר אותו להתקנה של אנדרואיד, שחלון ההתקנה שלה הוא הלחיצה האחרונה. לא קורא שום דבר אחר, לא שולח לשום מקום ולא אוסף כלום. העדכון שבתוך Kav ממשיך להציע את אותה גרסה; זה דרך שנייה לקחת אותה, עם הפס ש-Kav כבר לא מציירת.",
   "native": {
     "dex": "classes.dex",
     "entry": "il.kavext.loadingbar.LoadingBar"
@@ -35,5 +35,8 @@
       "he": "עמוד שמראה את פס הטעינה הישר של פעם כמראה בלבד, לא קשור להורדה אמיתית"
     }
   },
-  "issues": "https://github.com/o29mxuhta/Gils-Extensions/issues"
+  "issues": "https://github.com/o29mxuhta/Gils-Extensions/issues",
+  "permissions": [
+    "internet"
+  ]
 }
