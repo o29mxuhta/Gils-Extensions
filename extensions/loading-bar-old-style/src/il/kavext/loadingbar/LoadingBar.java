@@ -347,18 +347,19 @@ public class LoadingBar implements KavExtension {
             PackageInstaller.SessionParams params =
                     new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             int id = installer.createSession(params);
-            try (PackageInstaller.Session session = installer.openSession(id);
-                 InputStream in = new java.io.FileInputStream(apk);
-                 OutputStream out = session.openWrite("kav-loading-bar", 0, apk.length())) {
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
-                session.fsync(out);
+            try (PackageInstaller.Session session = installer.openSession(id)) {
+                try (InputStream in = new java.io.FileInputStream(apk);
+                     OutputStream out = session.openWrite("kav-loading-bar", 0, apk.length())) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+                    session.fsync(out);
+                }
+                Intent result = new Intent("il.kavext.loadingbar.INSTALL").setPackage(ctx.getPackageName());
+                PendingIntent sender = PendingIntent.getBroadcast(ctx, id, result,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                session.commit(sender.getIntentSender());
             }
-            Intent result = new Intent("il.kavext.loadingbar.INSTALL").setPackage(ctx.getPackageName());
-            PendingIntent sender = PendingIntent.getBroadcast(ctx, id, result,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            installer.getSession(id).commit(sender.getIntentSender());
         }
 
         String get(String url) throws IOException {
