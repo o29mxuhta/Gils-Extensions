@@ -3,12 +3,12 @@
   "name": "loading-bar-old-style",
   "displayName": "Loading Bar Old style",
   "displayNameHe": "פס טעינה בסגנון הישן",
-  "version": "1.1.0",
-  "release": 3,
+  "version": "1.2.0",
+  "release": 4,
   "minKav": 48,
   "api": 5,
-  "description": "The old straight loading bar, doing the work it was made for: it updates Kav Dev from the fork's own releases. It asks GitHub for the newest release, downloads the APK itself and draws the real download as the old bar with its percentage climbing, then checks the file is signed as the installed Kav Dev is, and hands it to Android's installer, whose own prompt is the last tap. It reads nothing else, sends nothing anywhere, and collects nothing. Kav's own updater still offers the same release; this is a second way to take it, with the bar the app no longer draws.",
-  "descriptionHe": "פס הטעינה הישר של פעם, עושה את העבודה שלשמה הוא קיים: מעדכן את Kav Dev מהגרסאות של הפורק. התוסף שואל את GitHub מה הגרסה האחרונה, מוריד את ה-APK בעצמו ומצייר את ההורדה האמיתית כפס הישן עם האחוזים עולים, ואז בודק שהקובץ חתום כמו ה-Kav Dev שמותקן ומוסר אותו להתקנה של אנדרואיד, שחלון ההתקנה שלה הוא הלחיצה האחרונה. לא קורא שום דבר אחר, לא שולח לשום מקום ולא אוסף כלום. העדכון שבתוך Kav ממשיך להציע את אותה גרסה; זה דרך שנייה לקחת אותה, עם הפס ש-Kav כבר לא מציירת.",
+  "description": "The old straight loading bar, on every update. Kav gives an extension the place for it in its own update prompt and in Settings › Updates, and this draws it there with the real percentage as the download arrives, under Kav's notes and beside its flying arrow. It also has a page of its own that can download the update itself, for a Kav without that place. Nothing is sent anywhere and nothing is collected.",
+  "descriptionHe": "פס הטעינה הישר של פעם, בכל עדכון. Kav נותנת לתוסף מקום בחלון העדכון שלה ובהגדרות › עדכונים, והתוסף מצייר שם את הפס עם האחוזים האמיתיים בזמן ההורדה, מתחת להערות של Kav ולצד החץ המעופף שלה. יש לו גם עמוד משלו שיכול להוריד את העדכון בעצמו, בשביל Kav בלי המקום הזה. לא שולח לשום מקום ולא אוסף כלום.",
   "native": {
     "dex": "classes.dex",
     "entry": "il.kavext.loadingbar.LoadingBar"
@@ -18,6 +18,10 @@
     {
       "id": "screens",
       "capability": "page.provide"
+    },
+    {
+      "id": "update",
+      "capability": "part.update.status"
     }
   ],
   "pages": [
@@ -33,6 +37,10 @@
     "page.provide": {
       "en": "A page showing the old straight loading bar as a look, not tied to a real download",
       "he": "עמוד שמראה את פס הטעינה הישר של פעם כמראה בלבד, לא קשור להורדה אמיתית"
+    },
+    "part.update.status": {
+      "en": "Draws the old straight bar with its percentage in Kav's own update prompt and in Settings › Updates, for every update Kav offers",
+      "he": "מצייר את הפס הישר הישן עם האחוזים בחלון העדכון של Kav ובהגדרות › עדכונים, בכל עדכון ש-Kav מציעה"
     }
   },
   "issues": "https://github.com/o29mxuhta/Gils-Extensions/issues",
