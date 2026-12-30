@@ -43,13 +43,74 @@ import kav.kavapp.api.KavUi;
 // The APK is checked against the installed Kav Dev's signer before it goes to Android's installer, so this cannot put a
 // file signed by anyone else on the phone, and the last tap is Android's own install prompt, which nothing here skips.
 public class LoadingBar implements KavExtension {
-    static final String OWNER = "o29mxuhta";
-    static final String REPO = "Kav";
+    // Which app this runs in decides whose releases it follows: Kav Dev follows the fork's, official Kav follows Kav's
+    // own. A wrong choice cannot install anything, because the signer check comes before the installer.
     static final String DEV_PACKAGE = "uk.noammm.kav.dev";
-    static final String RELEASES = "https://api.github.com/repos/" + OWNER + "/" + REPO + "/releases?per_page=30";
+    static final String KAV_PACKAGE = "uk.noammm.kav";
+    static final String FORK_OWNER = "o29mxuhta";
+    static final String KAV_OWNER = "ImNoammm";
+    static final String REPO = "Kav";
+
+    static String releasesUrl(String owner) {
+        return "https://api.github.com/repos/" + owner + "/" + REPO + "/releases?per_page=30";
+    }
+
+    static String ownerFor(String pkg) {
+        if (DEV_PACKAGE.equals(pkg)) return FORK_OWNER;
+        if (KAV_PACKAGE.equals(pkg)) return KAV_OWNER;
+        return null;
+    }
 
     @Override public void start(Kav kav) {
+        // The page: the bar on its own, and the download Kav Dev's update from here, for a Kav without the part below.
         kav.screen("bar", (ctx, args) -> new BarScreen(kav, ctx).root());
+        // Kav's own update prompt and Settings › Updates, told the share as it arrives (Kav pull request 320): the old
+        // bar, with its percentage, right under Kav's notes, on every update Kav offers.
+        kav.part("update.status", "after", (ctx, about) -> new PartBar(ctx, kav.ui(), about).root());
+    }
+
+    // The bar inside Kav's own update prompt. about: {"version": "5.5-fork.19", "share": 0.42}, share -1 when nothing is
+    // downloading, in which case this draws nothing at all.
+    static final class PartBar {
+        final LinearLayout row;
+        final Bar bar;
+        final TextView share;
+
+        PartBar(Context ctx, KavUi ui, String about) {
+            double value = -1;
+            try {
+                value = new JSONObject(about == null || about.isEmpty() ? "{}" : about).optDouble("share", -1);
+            } catch (Exception ignored) {
+            }
+            float shown = value < 0 ? 0f : (float) Math.min(1.0, value);
+
+            row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            int pad = Math.round(ui.dp("gap2"));
+            row.setPadding(0, pad, 0, pad);
+
+            bar = new Bar(ctx, ui.color("fillStrong"), ui.color("accent"), Math.round(ui.dp("badge")));
+            row.addView(bar, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            share = new TextView(ctx);
+            share.setTextSize(ui.textSize("subhead"));
+            share.setTextColor(ui.color("textSecondary"));
+            int sharePad = Math.round(ui.dp("gap3"));
+            share.setPadding(sharePad, 0, sharePad, 0);
+            row.addView(share);
+
+            if (value < 0) {
+                row.setVisibility(View.GONE);
+            } else {
+                bar.setShare(shown);
+                share.setText(Math.round(shown * 100) + "%");
+            }
+        }
+
+        View root() {
+            return row;
+        }
     }
 
     static final class BarScreen {
@@ -102,8 +163,8 @@ public class LoadingBar implements KavExtension {
 
             TextView note = new TextView(ctx);
             note.setText(hebrew
-                    ? "התוסף מוריד את עדכון Kav Dev מהגרסאות של הפורק ומציג את ההורדה האמיתית. לפני ההתקנה הוא בודק שהקובץ חתום כמו ה-Kav Dev שמותקן, ואז אנדרואיד מציגה את חלון ההתקנה שלה. העדכון שבתוך Kav ממשיך להציע את אותה גרסה בעצמו."
-                    : "The extension downloads the Kav Dev update from the fork's releases and shows the real download. Before installing it checks that the file is signed as the installed Kav Dev is, and then Android shows its own install prompt. Kav's own updater still offers the same release.");
+                    ? "התוסף מוריד את העדכון של האפליקציה שבתוכה הוא רץ ומציג את ההורדה האמיתית: Kav Dev מקבל את הגרסאות של הפורק, ו-Kav הרשמית את אלה של Kav. לפני ההתקנה הוא בודק שהקובץ חתום כמו האפליקציה שמותקנת, ואז אנדרואיד מציגה את חלון ההתקנה שלה. העדכון שבתוך Kav ממשיך להציע את אותה גרסה בעצמו."
+                    : "The extension downloads the update of the app it runs in and shows the real download: Kav Dev takes the fork's releases, official Kav takes Kav's own. Before installing it checks the file is signed as the installed app is, and then Android shows its own install prompt. Kav's own updater still offers the same release.");
             note.setTextSize(ui.textSize("caption"));
             note.setTextColor(ui.color("textTertiary"));
             int notePad = Math.round(ui.dp("gap4"));
@@ -139,10 +200,11 @@ public class LoadingBar implements KavExtension {
 
         void check() {
             if (busy) return;
-            if (!DEV_PACKAGE.equals(ctx.getPackageName())) {
+            final String owner = ownerFor(ctx.getPackageName());
+            if (owner == null) {
                 say(hebrew
-                        ? "התוסף הזה מעדכן את Kav Dev בלבד. זו " + ctx.getPackageName() + "."
-                        : "This extension updates Kav Dev only. This is " + ctx.getPackageName() + ".");
+                        ? "התוסף הזה מעדכן את Kav או את Kav Dev בלבד. זו " + ctx.getPackageName() + "."
+                        : "This extension updates Kav or Kav Dev only. This is " + ctx.getPackageName() + ".");
                 return;
             }
             busy = true;
@@ -151,15 +213,13 @@ public class LoadingBar implements KavExtension {
             say(hebrew ? "בודק מה הגרסה האחרונה…" : "Asking what the newest release is…");
             new Thread(() -> {
                 try {
-                    Release newest = newestRelease();
+                    Release newest = newestRelease(owner);
                     if (newest == null) {
                         say(hebrew ? "לא נמצאה גרסה להורדה." : "No release to download was found.");
                         busy = false;
                         return;
                     }
-                    int have = forkNumber(installedVersion());
-                    int there = forkNumber(newest.version);
-                    if (there <= have) {
+                    if (compareVersions(newest.version, installedVersion()) <= 0) {
                         say(hebrew
                                 ? "אין עדכון. המותקן " + installedVersion() + ", והאחרון " + newest.version + "."
                                 : "Nothing newer. Installed " + installedVersion() + ", newest " + newest.version + ".");
@@ -192,8 +252,8 @@ public class LoadingBar implements KavExtension {
 
         // The newest release of the fork that carries a Kav Dev APK: the fork's releases are prereleases, so both lists
         // are read as one.
-        Release newestRelease() throws Exception {
-            JSONArray list = new JSONArray(get(RELEASES));
+        Release newestRelease(String owner) throws Exception {
+            JSONArray list = new JSONArray(get(releasesUrl(owner)));
             Release best = null;
             for (int i = 0; i < list.length(); i++) {
                 JSONObject r = list.getJSONObject(i);
@@ -215,7 +275,7 @@ public class LoadingBar implements KavExtension {
                 }
                 if (apkUrl == null) continue;
                 Release candidate = new Release(tag, apkUrl, apkName);
-                if (best == null || forkNumber(candidate.version) > forkNumber(best.version)) best = candidate;
+                if (best == null || compareVersions(candidate.version, best.version) > 0) best = candidate;
             }
             return best;
         }
@@ -329,23 +389,49 @@ public class LoadingBar implements KavExtension {
         }
     }
 
-    // "5.5-fork.17" is fork 17; anything without a fork number is 0, so it counts as older.
-    static int forkNumber(String version) {
-        if (version == null) return 0;
-        int at = version.lastIndexOf("fork.");
-        if (at < 0) return 0;
-        StringBuilder digits = new StringBuilder();
-        for (int i = at + 5; i < version.length(); i++) {
+    // "5.6" against "5.5", and "5.5-fork.17" against "5.5-fork.16": numbers compare as numbers, words as words, and a
+    // version that is a prefix of another is the older of the two.
+    static int compareVersions(String a, String b) {
+        java.util.List<String> left = tokens(a);
+        java.util.List<String> right = tokens(b);
+        for (int i = 0; i < Math.min(left.size(), right.size()); i++) {
+            String x = left.get(i);
+            String y = right.get(i);
+            boolean xn = x.matches("\\d+");
+            boolean yn = y.matches("\\d+");
+            int cmp;
+            if (xn && yn) {
+                cmp = Long.compare(Long.parseLong(x), Long.parseLong(y));
+            } else {
+                cmp = x.compareTo(y);
+            }
+            if (cmp != 0) return cmp;
+        }
+        return Integer.compare(left.size(), right.size());
+    }
+
+    static java.util.List<String> tokens(String version) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (version == null) return out;
+        StringBuilder run = new StringBuilder();
+        boolean digits = false;
+        for (int i = 0; i < version.length(); i++) {
             char ch = version.charAt(i);
-            if (ch < '0' || ch > '9') break;
-            digits.append(ch);
+            boolean isDigit = ch >= '0' && ch <= '9';
+            if (run.length() > 0 && isDigit != digits) {
+                out.add(run.toString());
+                run.setLength(0);
+            }
+            if (Character.isLetterOrDigit(ch)) {
+                run.append(ch);
+                digits = isDigit;
+            } else if (run.length() > 0) {
+                out.add(run.toString());
+                run.setLength(0);
+            }
         }
-        if (digits.length() == 0) return 0;
-        try {
-            return Integer.parseInt(digits.toString());
-        } catch (NumberFormatException e) {
-            return 0;
-        }
+        if (run.length() > 0) out.add(run.toString());
+        return out;
     }
 
     // The old bar: one straight track and a fill crossing it, no arrow and no spinner.
