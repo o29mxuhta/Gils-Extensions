@@ -3,12 +3,12 @@
   "name": "loading-bar-old-style",
   "displayName": "Loading Bar Old style",
   "displayNameHe": "פס טעינה בסגנון הישן",
-  "version": "1.2.0",
-  "release": 4,
+  "version": "1.3.0",
+  "release": 5,
   "minKav": 48,
   "api": 5,
-  "description": "The old straight loading bar, on every update. Kav gives an extension the place for it in its own update prompt and in Settings › Updates, and this draws it there with the real percentage as the download arrives, under Kav's notes and beside its flying arrow. It also has a page of its own that can download the update itself, for a Kav without that place. Nothing is sent anywhere and nothing is collected.",
-  "descriptionHe": "פס הטעינה הישר של פעם, בכל עדכון. Kav נותנת לתוסף מקום בחלון העדכון שלה ובהגדרות › עדכונים, והתוסף מצייר שם את הפס עם האחוזים האמיתיים בזמן ההורדה, מתחת להערות של Kav ולצד החץ המעופף שלה. יש לו גם עמוד משלו שיכול להוריד את העדכון בעצמו, בשביל Kav בלי המקום הזה. לא שולח לשום מקום ולא אוסף כלום.",
+  "description": "The old straight loading bar, on every update, in the colour chosen in Kav and in the style chosen on its page. Kav gives an extension the place for it in its own update prompt and in Settings › Updates, and this draws it there with the real percentage as the download arrives, under Kav's notes and beside its flying arrow. Four styles: classic, segments, thin and stripes; the colour is Kav's accent unless another is picked, and a preview on the page shows the choice before an update comes. It also has a page that can download the update itself, for a Kav without that place. Nothing is sent anywhere and nothing is collected.",
+  "descriptionHe": "פס הטעינה הישר של פעם, בכל עדכון, בצבע שנבחר ב-Kav ובסגנון שנבחר בעמוד שלו. Kav נותנת לתוסף מקום בחלון העדכון שלה ובהגדרות › עדכונים, והתוסף מצייר שם את הפס עם האחוזים האמיתיים בזמן ההורדה, מתחת להערות של Kav ולצד החץ המעופף שלה. ארבעה סגנונות: קלאסי, מקטעים, דק ופסים; הצבע הוא צבע ההדגשה של Kav אלא אם נבחר אחר, ותצוגה מקדימה בעמוד מראה את הבחירה לפני שהעדכון מגיע. יש לו גם עמוד שיכול להוריד את העדכון בעצמו, בשביל Kav בלי המקום הזה. לא שולח לשום מקום ולא אוסף כלום.",
   "native": {
     "dex": "classes.dex",
     "entry": "il.kavext.loadingbar.LoadingBar"
@@ -35,12 +35,12 @@
   ],
   "reasons": {
     "page.provide": {
-      "en": "A page showing the old straight loading bar as a look, not tied to a real download",
-      "he": "עמוד שמראה את פס הטעינה הישר של פעם כמראה בלבד, לא קשור להורדה אמיתית"
+      "en": "A page that previews the bar in the chosen style and colour, lets the rider pick both, and can download the update itself",
+      "he": "עמוד שמראה את הפס בתצוגה מקדימה בסגנון ובצבע שנבחרו, נותן לבחור את שניהם, ויכול להוריד את העדכון בעצמו"
     },
     "part.update.status": {
-      "en": "Draws the old straight bar with its percentage in Kav's own update prompt and in Settings › Updates, for every update Kav offers",
-      "he": "מצייר את הפס הישר הישן עם האחוזים בחלון העדכון של Kav ובהגדרות › עדכונים, בכל עדכון ש-Kav מציעה"
+      "en": "Draws the old straight bar, in the chosen style and colour, with its percentage in Kav's own update prompt and in Settings › Updates, for every update Kav offers",
+      "he": "מצייר את הפס הישר הישן, בסגנון ובצבע שנבחרו, עם האחוזים בחלון העדכון של Kav ובהגדרות › עדכונים, בכל עדכון ש-Kav מציעה"
     }
   },
   "issues": "https://github.com/o29mxuhta/Gils-Extensions/issues",
