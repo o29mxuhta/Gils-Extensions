@@ -3,8 +3,8 @@
   "name": "loading-bar-old-style",
   "displayName": "Loading Bar Old style",
   "displayNameHe": "פס טעינה בסגנון הישן",
-  "version": "1.0.0",
-  "release": 1,
+  "version": "1.0.1",
+  "release": 2,
   "minKav": 48,
   "api": 5,
   "description": "The old straight loading bar, back as a look: a track, a fill that crosses it, and the percentage arrived beside it, on a page of its own. It is a look only. An extension has no access to Kav's update download, so this bar fills by itself and follows nothing real, and Kav draws what actually loads with its flying arrow. Nothing is downloaded, nothing is sent anywhere and nothing is collected.",
@@ -13,6 +13,7 @@
     "dex": "classes.dex",
     "entry": "il.kavext.loadingbar.LoadingBar"
   },
+  "icon": "icon.png",
   "contributions": [
     {
       "id": "screens",
