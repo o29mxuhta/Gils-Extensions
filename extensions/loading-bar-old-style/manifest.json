@@ -35,12 +35,12 @@
   ],
   "reasons": {
     "page.provide": {
-      "en": "A page that previews the bar in the chosen style and colour, lets the rider pick both, and can download the update itself",
-      "he": "עמוד שמראה את הפס בתצוגה מקדימה בסגנון ובצבע שנבחרו, נותן לבחור את שניהם, ויכול להוריד את העדכון בעצמו"
+      "en": "Previews the bar in the chosen style and colour, lets the rider pick both, and can download the update itself",
+      "he": "מציג תצוגה מקדימה של הפס בסגנון ובצבע שנבחרו, נותן לבחור את שניהם, ויכול להוריד את העדכון"
     },
     "part.update.status": {
-      "en": "Draws the old straight bar, in the chosen style and colour, with its percentage in Kav's own update prompt and in Settings › Updates, for every update Kav offers",
-      "he": "מצייר את הפס הישר הישן, בסגנון ובצבע שנבחרו, עם האחוזים בחלון העדכון של Kav ובהגדרות › עדכונים, בכל עדכון ש-Kav מציעה"
+      "en": "Draws the old straight bar in the chosen style and colour, with its percentage, in Kav's update prompt and Settings › Updates",
+      "he": "מצייר את הפס הישר בסגנון ובצבע שנבחרו, עם האחוזים, בחלון העדכון של Kav ובהגדרות › עדכונים"
     }
   },
   "issues": "https://github.com/o29mxuhta/Gils-Extensions/issues",
